@@ -179,7 +179,7 @@ test("only a NICS tab gets the buyer record; the popup gets names; other pages g
   assert.equal((await env.fromNics({ type: "xrt/job/list" })).ok, false);
 });
 
-test("cancel is popup-only and per job; a job also ends when its 4473 tab closes or it expires", async () => {
+test("cancel is popup-only and per job; a job also ends when it expires", async () => {
   const env = boot();
   const a = (await env.start(0)).jobId;
   const b = (await env.start(1)).jobId;
@@ -191,9 +191,7 @@ test("cancel is popup-only and per job; a job also ends when its 4473 tab closes
   assert.deepEqual(env.jobs().map((j) => j.id), [b]);
   assert.equal(env.badge, "1");
 
-  await env.closeTab(999); // some other tab
-  assert.equal(env.jobs().length, 1);
-  await env.closeTab(101); // b's 4473
+  assert.equal((await env.send({ type: "xrt/job/clear", jobId: b })).ok, true);
   assert.equal(env.store.jobs, undefined);
   assert.equal(env.badge, "");
   assert.equal(env.alarms["xrt-job-ttl"], undefined);
@@ -497,16 +495,21 @@ test("the 4473 refusing the write is an error and leaves the job as it was", asy
 
 // --- Finding the 4473 again -------------------------------------------------------------------
 
-test("closing the 4473 ends a check that was not submitted, but not one that was", async () => {
+test("closing the 4473 does not end its check, submitted or not", async () => {
   const env = boot();
-  const a = await env.begin(0); // 4473 tab 100
+  const a = await env.begin(0); // 4473 tab 100, not submitted
   const b = await env.begin(1); // 4473 tab 101
   await env.result(b.jobId, "Researching", { firstName: "Test1" }, b.tabId);
 
   await env.closeTab(100);
   await env.closeTab(101);
-  assert.deepEqual(env.jobs().map((j) => j.id), [b.jobId]);
-  assert.equal((await env.fromNics({ type: "xrt/job/active", jobId: a.jobId }, a.tabId)).stale, true);
+  assert.deepEqual(env.jobs().map((j) => j.id), [a.jobId, b.jobId]);
+  assert.equal((await env.fromNics({ type: "xrt/job/active", jobId: a.jobId }, a.tabId)).ok, true);
+
+  // The check started from the closed 4473 can still be completed: the 4473 is reopened.
+  const res = await env.result(a.jobId, "Proceed", {}, a.tabId);
+  assert.deepEqual({ done: res.done, reopened: res.reopened }, { done: true, reopened: true });
+  assert.equal(env.tabsCreated.at(-1).url, form(0).url);
 });
 
 test("a result for a 4473 that was closed reopens it in the background and writes everything again", async () => {

@@ -90,9 +90,9 @@ Several checks can be active at once (e.g. one is Researching while the next is 
 - **Expiry:** 60 minutes from the start (NICS can take a full 30 minutes to return a status),
   starting over when the search is submitted. One alarm, set for the earliest expiry; expired
   Jobs are also dropped whenever the Jobs are read.
-- A Job ends on: write-back done, cancel in the popup, expiry, or its 4473 tab closing
-  *before* the search is submitted (the check was abandoned). Once submitted, the Job survives
-  the 4473 tab closing: there is a result to write back (see "Finding the 4473").
+- A Job ends on: write-back done, cancel in the popup, or expiry. Closing the 4473 tab does
+  not end it, before or after submission: the 4473 is found or reopened when there is a result
+  to write back (see "Finding the 4473").
 
 ## Data handling (memory only)
 

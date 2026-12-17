@@ -4,8 +4,8 @@
  * Owns the active Jobs (see `Job` in shared/types.ts): one per 4473, a few at a time.
  *
  * Buyer data lives ONLY in chrome.storage.session (RAM, cleared on browser restart). A job is
- * removed when it completes, the user cancels it, it expires, or its 4473 tab closes before
- * the search was submitted.
+ * removed when it completes, the user cancels it, or it expires. Closing the 4473 tab does not
+ * end it: the 4473 is found or reopened when there is a result to write (`writeTo4473`).
  *
  * Jobs and NICS tabs: a job starts out waiting. It is bound to a NICS tab when autofill starts
  * there (`claimJob`), and from then on only that tab may report for it. If the tab closes or
@@ -563,19 +563,17 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   serialized(async () => {
     const jobs = await loadJobs();
-    // 4473 closed before the search was submitted: the check is abandoned. After submission
-    // the job stays, and the 4473 is reopened when there is a result to write (writeTo4473).
-    // NICS tab closed: its job waits again.
-    const rest = jobs.filter((j) => j.sourceTabId !== tabId || j.submitted);
-    let changed = rest.length !== jobs.length;
-    for (const job of rest) {
+    // NICS tab closed: its job waits again. (A closed 4473 tab changes nothing: the 4473 is
+    // found or reopened when there is a result to write.)
+    let changed = false;
+    for (const job of jobs) {
       if (job.nicsTabId === tabId || job.openedTabId === tabId) {
         if (job.nicsTabId === tabId) job.nicsTabId = null;
         if (job.openedTabId === tabId) job.openedTabId = null;
         changed = true;
       }
     }
-    if (changed) await saveJobs(rest);
+    if (changed) await saveJobs(jobs);
   }).catch((err: unknown) => XRT.warn("Tab cleanup failed:", errorText(err)));
 });
 
