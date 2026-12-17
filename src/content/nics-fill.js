@@ -60,15 +60,18 @@
    */
   F.waitIdle = async function ({ min = F.config.idleMin, settle = F.config.idleSettle, timeout = F.config.idleTimeout } = {}) {
     await sleep(min);
-    const tracker = document.querySelector("div.document-statetracker");
-    if (!tracker) {
+    const findTracker = () => document.querySelector("div.document-statetracker");
+    if (!findTracker()) {
       await sleep(400); // no tracker: best-effort fixed delay
       return true;
     }
     const end = Date.now() + timeout;
     let idleSince = null;
     for (;;) {
-      const busy = tracker.getAttribute("data-state-busy-status") !== "none";
+      // Re-query every time: a Pega refresh can replace the tracker node, and a node we held
+      // on to would never change again.
+      const tracker = findTracker();
+      const busy = !!tracker && tracker.getAttribute("data-state-busy-status") !== "none";
       if (busy) idleSince = null;
       else if (idleSince === null) idleSince = Date.now();
       else if (Date.now() - idleSince >= settle) return true;
@@ -84,39 +87,8 @@
   // Low-level event replay
   // ---------------------------------------------------------------------------
 
-  function nativeSetValue(el, value) {
-    const proto =
-      el instanceof HTMLTextAreaElement
-        ? HTMLTextAreaElement.prototype
-        : el instanceof HTMLSelectElement
-          ? HTMLSelectElement.prototype
-          : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
-  }
-
-  /** Focus for real; if the tab isn't focused the event doesn't fire, so dispatch one. */
-  function focus(el) {
-    el.focus();
-    if (document.activeElement !== el) {
-      el.dispatchEvent(new FocusEvent("focus"));
-      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-      return false;
-    }
-    return true;
-  }
-
-  /** Blur for real (required: NICS only carries values across fields after a blur). */
-  function blur(el, wasReallyFocused) {
-    el.blur();
-    if (!wasReallyFocused || document.activeElement === el) {
-      el.dispatchEvent(new FocusEvent("blur"));
-      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-    }
-  }
-
-  function fire(el, type) {
-    el.dispatchEvent(new Event(type, { bubbles: true }));
-  }
+  // The real blur matters here: NICS only carries values across fields after one.
+  const { setValue: nativeSetValue, focus, blur, fire, type: typeInto } = XRT.Input;
 
   function key(el, type, k) {
     el.dispatchEvent(new KeyboardEvent(type, { key: k, bubbles: true, cancelable: true }));
@@ -179,11 +151,7 @@
       },
       apply(el, value, opts = {}) {
         if (opts.removeDataValue) el.removeAttribute("data-value");
-        const real = focus(el);
-        nativeSetValue(el, value);
-        fire(el, "input");
-        fire(el, "change");
-        blur(el, real);
+        typeInto(el, value);
       },
       verify(sel, value) {
         const el = F.$(sel);
@@ -204,11 +172,7 @@
         return { el, value };
       },
       apply(el, value) {
-        const real = focus(el);
-        nativeSetValue(el, value);
-        fire(el, "input");
-        fire(el, "change");
-        blur(el, real);
+        typeInto(el, value);
       },
       verify(sel, value) {
         const el = F.$(sel);
@@ -386,7 +350,7 @@
     }
 
     const rowMatches = (r) => {
-      let code = "";
+      let code;
       try {
         code = String(JSON.parse(r.getAttribute("data-gargs"))[0] || "").toUpperCase();
       } catch {
@@ -428,8 +392,7 @@
     // Verify: a hidden twin (same name) holds the code when present; otherwise the visible input
     // shows the code or the description.
     el = F.$(sel);
-    const name = el && el.getAttribute("name");
-    const twin = name ? F.$$(`input[type=hidden]`).find((h) => h.getAttribute("name") === name) : null;
+    const twin = el ? hiddenTwin(el) : null;
     const shown = el ? norm(el.value) : "";
     const ok =
       (twin && twin.value.toUpperCase() === code) ||

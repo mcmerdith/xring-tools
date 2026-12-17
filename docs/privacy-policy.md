@@ -31,8 +31,8 @@ and does not save the 4473.
 - Buyer information is held only in the browser's memory (`chrome.storage.session`). It is
   never written to disk by the extension.
 - It is deleted when the check is complete, when the 4473 tab is closed, when the user cancels
-  the check, after 30 minutes, or when the browser closes, whichever comes first.
-- The extension stores two on/off settings (auto-continue and UPIN filling) in Chrome's local
+  the check, after 60 minutes, or when the browser closes, whichever comes first.
+- The extension stores a few on/off settings (such as auto-continue) in Chrome's local
   extension storage. These contain no personal information.
 
 ## Sharing

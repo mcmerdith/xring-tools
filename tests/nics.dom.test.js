@@ -18,17 +18,10 @@ const cap = (name) => path.join(REF, `E-Check - Submit Search Request${name}.htm
 const PAYLOAD = path.join(REF, "formData.dataJson.json");
 const have = (...files) => files.every((f) => fs.existsSync(f));
 
-const SCRIPTS = [
-  "src/shared/xrt.js",
-  "src/shared/buyer.js",
-  "src/shared/nics-status.js",
-  "src/shared/country-codes.js",
-  "src/shared/state-codes.js",
-  "src/shared/settings.js",
-  "src/shared/ui.js",
-  "src/content/nics-fill.js",
-  "src/content/nics.js",
-];
+// Same files, same order, as the manifest's NICS content_scripts entry.
+const SCRIPTS = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")).content_scripts.find((c) =>
+  c.js.includes("src/content/nics.js")
+).js;
 
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
@@ -54,13 +47,15 @@ function load(file, { job = null, settings = {}, setup } = {}) {
   });
   const { window } = dom;
   const sent = [];
+  // What the fake service worker holds; tests change it to simulate a cancel or a newer check.
+  const sw = { job, reply: { ok: true, done: true, results: { q27a: "written", q27b: "written", q27c: "written" } } };
   window.chrome = {
     runtime: {
       id: "test-ext",
       sendMessage: async (m) => {
         sent.push(plain(m));
-        if (m.type === "xrt/job/get") return { ok: true, job: job ? plain(job) : null };
-        return { ok: true };
+        if (m.type === "xrt/job/get") return { ok: true, job: sw.job ? plain(sw.job) : null };
+        return plain(sw.reply);
       },
       onMessage: { addListener() {} },
     },
@@ -83,7 +78,7 @@ function load(file, { job = null, settings = {}, setup } = {}) {
       });
     }
   }
-  return { window, doc: window.document, sent };
+  return { window, doc: window.document, sent, sw };
 }
 
 function bannerText(window) {
@@ -192,6 +187,65 @@ test("readResult: New before retrieval, Proceed after", { skip: !have(cap(" (Sta
   const after = load(cap(" (Status Page - Retrieved)")).window.XRT.Nics.readResult();
   assert.equal(after.status, "Proceed");
   assert.equal(after.ntn, before.ntn);
+  // The service worker refuses to write without both names.
+  assert.ok(after.lastName && after.firstName, "buyer name readable on the result page");
+});
+
+test("a cancelled or replaced check is not filled, and the tab says so", { skip: !have(cap(""), PAYLOAD) }, async () => {
+  for (const next of [null, { ...makeJob(), id: "j2" }]) {
+    const { window, doc, sw } = load(cap(""), { job: makeJob() });
+    await new Promise((r) => setTimeout(r, 50)); // the tab has loaded the job...
+    sw.job = next; // ...and it is gone (or replaced) before the first step is filled
+    await new Promise((r) => setTimeout(r, 600));
+    assert.match(bannerText(window), /cancelled, expired or replaced/);
+    assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
+    assert.equal(val(doc, "input[type=text][name$='$pSSN']"), "");
+  }
+});
+
+test("a result the service worker calls stale stops the tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
+  const { window, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+  sw.reply = { ok: false, stale: true, error: "No active background check." };
+  await new Promise((r) => setTimeout(r, 800));
+  assert.match(bannerText(window), /cancelled, expired or replaced/);
+});
+
+test("address modal opened by Retrieve Status (before Delayed) is filled from Q10", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
+  const { window, doc } = load(cap(" (Status Page)"), {
+    job: makeJob(),
+    setup: (w) => Object.defineProperty(w.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 100 }),
+  });
+  await new Promise((r) => setTimeout(r, 600)); // status New: waiting for Retrieve Status
+  assert.match(bannerText(window), /Retrieve Status/);
+
+  // Made-up markup (the real modal hasn't been captured): labelled inputs in a dialog.
+  const dialog = doc.createElement("div");
+  dialog.setAttribute("role", "dialog");
+  dialog.innerHTML =
+    "<h2>Residence address</h2>" +
+    ["Street", "City", "State", "ZIP code", "County"]
+      .map((l, i) => `<label for="dm${i}">${l}</label><input type="text" id="dm${i}">`)
+      .join("");
+  doc.body.appendChild(dialog);
+
+  const end = Date.now() + 3000;
+  while (!/Delayed:/.test(bannerText(window)) && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+  assert.match(bannerText(window), /residence address filled from 4473 Q10/);
+  assert.deepEqual(
+    [0, 1, 2, 3, 4].map((i) => doc.getElementById(`dm${i}`).value),
+    ["1 Test St", "Newark", "DE", "19713", "New Castle"]
+  );
+});
+
+test("Georgia is the country (GD), never the U.S. state", { skip: !have(cap(" (P2)"), PAYLOAD) }, async () => {
+  const job = makeJob();
+  job.buyer.citizenshipCountry = "GEORGIA";
+  const { window, doc } = load(cap(" (P2)"), {
+    job,
+    setup: (w) => Object.defineProperty(w.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 100 }),
+  });
+  await waitForFill(window, "Race and Ethnicity");
+  assert.equal(val(doc, "input[type=text][name$='$pCITIZEN_COUNTRY_CODE']"), "GD");
 });
 
 test("no active job → the script does nothing", { skip: !have(cap("")) }, async () => {
@@ -216,8 +270,8 @@ test("Subject Data fills in order (IO middle name, FFL Yes, formats)", { skip: !
   assert.equal(val(doc, "select[name$='GENDER_CODE']"), "M");
   assert.equal(val(doc, "input[type=text][name$='DOB']"), "2/20/1991");
   assert.equal(val(doc, "input[type=text][name$='$pSSN']"), "123456789");
-  // UPIN filling is off by default (Fill UPIN setting).
-  assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), "");
+  // UPIN is filled normally (only Dev Mode skips it).
+  assert.ok(val(doc, "input[type=text][name$='$pUPIN']"));
   // Places are written directly as NICS codes (no popup): state as given, country via FBI table.
   assert.equal(val(doc, "input[type=text][name$='STATE_CODE']"), "DE");
   assert.equal(val(doc, "input[type=text][name$='POB_CODE']"), "BV"); // BOLIVIA
@@ -226,12 +280,51 @@ test("Subject Data fills in order (IO middle name, FFL Yes, formats)", { skip: !
   assert.doesNotMatch(banner, /Place of birth|State of residence/);
 });
 
-test("Subject Data: UPIN filled when the Fill UPIN setting is on", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("E-Check tab title is '<buyer> - E-Check'", { skip: !have(cap(""), PAYLOAD) }, async () => {
+  const { window, doc } = load(cap(""), { job: makeJob() });
+  await waitForFill(window, "Subject Data");
+  assert.equal(doc.title, "Test E Tester IV - E-Check");
+});
+
+test("a new search after this buyer's result is not filled with this buyer", { skip: !have(cap(""), PAYLOAD) }, async () => {
+  const job = makeJob();
+  job.submitted = true;
+  const { window, doc } = load(cap(""), { job });
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(bannerText(window), "");
+  assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
+  assert.notEqual(doc.title, "Test E Tester IV - E-Check");
+});
+
+test("same-tab setting is passed to the page script", { skip: !have(cap("")) }, async () => {
+  const on = load(cap(""));
+  const off = load(cap(""), { settings: { nicsSameTab: false } });
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(on.doc.documentElement.getAttribute("data-xrt-same-tab"), "on");
+  assert.equal(off.doc.documentElement.getAttribute("data-xrt-same-tab"), "off");
+});
+
+const devStripText = (window) => {
+  const host = window.document.getElementById("xrt-devmode-host");
+  return host && host.shadowRoot ? host.shadowRoot.textContent : "";
+};
+
+test("Dev Mode: UPIN skipped (noted in the banner) and the warning strip shows", { skip: !have(cap(""), PAYLOAD) }, async () => {
   const job = makeJob();
   assert.ok(job.buyer.upin, "test payload has a UPIN");
-  const { window, doc } = load(cap(""), { job, settings: { fillUpin: true } });
+  const { window, doc } = load(cap(""), { job, settings: { devMode: true } });
+  const banner = await waitForFill(window, "Subject Data");
+  assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), "");
+  assert.match(banner, /UPIN: not filled \(Dev Mode\)/);
+  assert.match(devStripText(window), /DEV MODE/);
+});
+
+test("Dev Mode off: UPIN filled, no warning strip", { skip: !have(cap(""), PAYLOAD) }, async () => {
+  const job = makeJob();
+  const { window, doc } = load(cap(""), { job });
   await waitForFill(window, "Subject Data");
   assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), job.buyer.upin);
+  assert.equal(devStripText(window), "");
 });
 
 // --- Auto-continue --------------------------------------------------------------
@@ -408,6 +501,7 @@ test("Result page reports NTN + final status to the service worker", { skip: !ha
   assert.ok(msg, "result reported");
   assert.equal(msg.status, "Proceed");
   assert.ok(msg.ntn);
+  assert.equal(msg.jobId, "j1");
 });
 
 test("Result page with status New does not report", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {

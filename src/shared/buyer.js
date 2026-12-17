@@ -125,7 +125,9 @@
         if (Array.isArray(f.childFields) && f.childFields.length) walk(f.childFields);
       }
     };
-    for (const page of payload.pages || []) walk(page.fields);
+    for (const page of payload.pages || []) {
+      if (page && typeof page === "object" && Array.isArray(page.fields)) walk(page.fields);
+    }
     return out;
   }
 
@@ -151,11 +153,15 @@
    * @param {object} payload  decoded FastBound dataJson
    * @param {object} scraped  values read from the 4473 DOM:
    *   { arn: string, residence: {street, city, cityLimits, state, zip, county} }
-   * @returns {{buyer: object, warnings: string[]}}
+   * @returns {{buyer: object, warnings: {level: "manual"|"info", text: string}[]}}
    *   warnings are user-facing and must not contain PII (field names only).
+   *   "manual": the user has to enter or check something (stops auto-continue).
+   *   "info": worth showing, but the extension already corrected the value.
    */
   Buyer.normalize = function (payload, scraped) {
     const warnings = [];
+    const manual = (text) => warnings.push({ level: "manual", text });
+    const info = (text) => warnings.push({ level: "info", text });
     const first = new Map(); // suffix → first field with that suffix
     const races = new Set();
     const purposes = new Set();
@@ -193,12 +199,12 @@
       middle.value = "NMN";
     }
     if (middle.mode === "missing") {
-      warnings.push("Middle name is blank on the 4473 (must be a name, initial \"IO\", or \"NMN\"). Enter it manually.");
+      manual("Middle name is blank on the 4473 (must be a name, initial \"IO\", or \"NMN\"). Enter it manually.");
     }
 
     // --- DOB ------------------------------------------------------------------
     const dob = Buyer.parseDob(val("DOB"));
-    if (!dob) warnings.push("Date of birth missing or unreadable. Enter it manually.");
+    if (!dob) manual("Date of birth missing or unreadable. Enter it manually.");
 
     // --- Citizenship / ARN ----------------------------------------------------
     const citizenship = val("CITIZEN_STATUS_CODE"); // "C" | "F" | ""
@@ -206,14 +212,14 @@
     const arnRaw = str(scraped && scraped.arn);
     if (citizenship === "F") {
       if (!arnRaw) {
-        warnings.push("Non-U.S. citizen but Q20 (alien/admission number) is blank. Enter it manually.");
+        manual("Non-U.S. citizen but Q20 (alien/admission number) is blank. Enter it manually.");
       } else {
         const s = Buyer.sanitizeMnu(arnRaw);
         const type = Buyer.classifyArn(s.value);
         arn = { type, number: s.value, sanitized: s.changed };
-        if (s.changed) warnings.push("Q20 alien/admission number had special characters removed.");
+        if (s.changed) info("Q20 alien/admission number had special characters removed.");
         if (!type) {
-          warnings.push("Q20 alien/admission number format not recognized (AR# vs I-94). Select the type and enter it manually.");
+          manual("Q20 alien/admission number format not recognized (AR# vs I-94). Select the type and enter it manually.");
         }
       }
     }
@@ -223,10 +229,17 @@
     if (val("MNU_TYPE_CODE") || val("MNU")) {
       const s = Buyer.sanitizeMnu(val("MNU"));
       id = { type: val("MNU_TYPE_CODE"), number: s.value, sanitized: s.changed };
-      if (s.changed) warnings.push("ID number had special characters removed.");
-      if (!id.type || !id.number) warnings.push("ID type or number missing. Enter it manually.");
+      if (s.changed) info("ID number had special characters removed.");
+      if (!id.type || !id.number) manual("ID type or number missing. Enter it manually.");
     } else {
-      warnings.push("No identification (Q26.a) in FastBound data. Enter it manually.");
+      manual("No identification (Q26.a) in FastBound data. Enter it manually.");
+    }
+
+    // --- SSN (optional) -------------------------------------------------------
+    let ssn = val("SSN").replace(/\D/g, "");
+    if (ssn && ssn.length !== 9) {
+      ssn = ""; // never send NICS a partial number
+      manual("SSN on the 4473 is not 9 digits, so it was not filled. Enter it manually if the buyer gave one.");
     }
 
     const buyer = {
@@ -240,7 +253,7 @@
       weight: val("pWeightString"),
       sex: val("GENDER_CODE"),
       dob,
-      ssn: val("SSN").replace(/\D/g, ""),
+      ssn,
       upin: val("UPIN"),
       hispanic, // true | false | null
       races: [...races].sort((a, b) => a - b), // NICS Race list indexes
@@ -253,8 +266,8 @@
       residence: normalizeResidence(scraped && scraped.residence, val("STATE_CODE")),
     };
 
-    if (!buyer.lastName || !buyer.firstName) warnings.push("First or last name missing.");
-    if (buyer.height && !/^\d{3}$/.test(buyer.height)) warnings.push("Height is not in NICS format (e.g. 604).");
+    if (!buyer.lastName || !buyer.firstName) manual("First or last name missing.");
+    if (buyer.height && !/^\d{3}$/.test(buyer.height)) manual("Height is not in NICS format (e.g. 604).");
 
     return { buyer, warnings };
   };
@@ -280,14 +293,6 @@
     parts.push(buyer.lastName);
     if (buyer.suffix) parts.push(buyer.suffix);
     return parts.filter(Boolean).join(" ");
-  };
-
-  /**
-   * Informational warnings: worth showing, but nothing for the user to fix (the extension
-   * already corrected the value). These don't stop auto-continue.
-   */
-  Buyer.isInfoWarning = function (w) {
-    return /had special characters removed/i.test(String(w));
   };
 
   if (typeof module !== "undefined" && module.exports) {

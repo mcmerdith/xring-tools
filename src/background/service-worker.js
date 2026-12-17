@@ -2,7 +2,8 @@
  * X-Ring Tools service worker.
  *
  * Owns the single active Job:
- *   { id, createdAt, sourceTabId, formUrl, buyer, warnings, nicsTabId, written: {a,b,c} }
+ *   { id, createdAt, sourceTabId, formUrl, buyer, warnings: [{level, text}], nicsTabId,
+ *     written: {a,b,c}, ntn, status?, progress? }
  *
  * Buyer data lives ONLY in chrome.storage.session (RAM, cleared on browser restart) and is
  * removed when the job completes, its 4473 tab closes, the user clears it, or the TTL expires.
@@ -48,6 +49,14 @@ async function clearJob(reason) {
 // Handlers
 // ---------------------------------------------------------------------------
 
+/** Warnings from the 4473 content script: keep well-formed `{level, text}` entries only. */
+function cleanWarnings(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((w) => w && typeof w === "object" && typeof w.text === "string")
+    .map((w) => ({ level: w.level === "info" ? "info" : "manual", text: w.text }));
+}
+
 async function startJob(msg, sender) {
   const tab = sender.tab;
   if (!tab || !FASTBOUND_EDIT.test(msg.formUrl || "") || !(tab.url || "").startsWith(msg.formUrl)) {
@@ -61,20 +70,26 @@ async function startJob(msg, sender) {
     sourceTabId: tab.id,
     formUrl: msg.formUrl,
     buyer: msg.buyer,
-    warnings: Array.isArray(msg.warnings) ? msg.warnings.map(String) : [],
+    warnings: cleanWarnings(msg.warnings),
     nicsTabId: null,
     written: { a: false, b: false, c: false },
     ntn: null,
   };
 
-  const nicsTab = await chrome.tabs.create({
-    url: XRT.NICS_START_URL, // fixed; never a page-supplied URL
-    index: tab.index + 1,
-    openerTabId: tab.id,
-  });
-  job.nicsTabId = nicsTab.id;
-
+  // Save before opening NICS, so the job is there whenever the new tab asks for it.
   await saveJob(job); // replaces any previous job
+  try {
+    const nicsTab = await chrome.tabs.create({
+      url: XRT.NICS_START_URL, // fixed; never a page-supplied URL
+      index: tab.index + 1,
+      openerTabId: tab.id,
+    });
+    job.nicsTabId = nicsTab.id;
+  } catch (err) {
+    await clearJob("could not open NICS");
+    return { ok: false, error: "Could not open the NICS tab." };
+  }
+  await saveJob(job);
   await chrome.alarms.create(TTL_ALARM, { delayInMinutes: XRT.JOB_TTL_MINUTES });
   await chrome.action.setBadgeBackgroundColor({ color: "#f59e0b" });
   await chrome.action.setBadgeText({ text: "ON" });
@@ -89,10 +104,21 @@ async function getJobFor(sender) {
   const fromNics = sender.tab && (sender.tab.url || "").startsWith(NICS_ORIGIN + "/");
   const fromExtension = !sender.tab; // popup
   if (!fromNics && !fromExtension) return { ok: false, error: "Not allowed." };
-  const view = { id: job.id, buyer: job.buyer, warnings: job.warnings, written: job.written, ntn: job.ntn };
-  if (fromExtension) {
-    // Popup status panel extras.
+  const view = {
+    id: job.id,
+    warnings: job.warnings,
+    written: job.written,
+    ntn: job.ntn,
+    // This buyer's search already reached the result page. A search form showing after that
+    // is a NEW search (e.g. "Submit a Search" in the same tab) and must not get this buyer.
+    submitted: !!job.ntn || !!(job.progress && job.progress.step === "result"),
+  };
+  if (fromNics) {
+    view.buyer = job.buyer; // only the tab that fills the form gets the record
+  } else {
+    // Popup status panel: the buyer's name, never the record.
     Object.assign(view, {
+      buyerName: Buyer.displayName(job.buyer),
       createdAt: job.createdAt,
       expiresAt: job.createdAt + XRT.JOB_TTL_MINUTES * 60_000,
       sourceTabId: job.sourceTabId,
@@ -105,13 +131,30 @@ async function getJobFor(sender) {
 }
 
 /**
+ * The active job, if `msg` comes from a NICS tab that is working on it. A NICS tab keeps the
+ * job it loaded with, so after a cancel, expiry or a newer check it may report for a job that
+ * is gone: those get `stale: true` and the tab drops its copy.
+ * @returns {Promise<{job: object}|{error: object}>}
+ */
+async function jobForNicsMessage(msg, sender) {
+  if (!sender.tab || !(sender.tab.url || "").startsWith(NICS_ORIGIN + "/")) {
+    return { error: { ok: false, error: "Not allowed." } };
+  }
+  const job = await getJob();
+  if (!job) return { error: { ok: false, stale: true, error: "No active background check." } };
+  if (msg.jobId !== job.id) {
+    return { error: { ok: false, stale: true, error: "This NICS tab belongs to a different background check." } };
+  }
+  return { job };
+}
+
+/**
  * NICS reported which step is showing and how its fill went.
- * @param {{step: string, state: string, problems?: number}} msg  no buyer data
+ * @param {{jobId: string, step: string, state: string, problems?: number}} msg  no buyer data
  */
 async function onNicsProgress(msg, sender) {
-  if (!sender.tab || !(sender.tab.url || "").startsWith(NICS_ORIGIN + "/")) return { ok: false, error: "Not allowed." };
-  const job = await getJob();
-  if (!job) return { ok: false, error: "No active background check." };
+  const { job, error } = await jobForNicsMessage(msg, sender);
+  if (error) return error;
   job.progress = {
     step: String(msg.step || ""),
     state: String(msg.state || ""),
@@ -124,19 +167,19 @@ async function onNicsProgress(msg, sender) {
 
 /**
  * NICS result page reported an NTN and/or status. Decide what to write to the 4473.
- * @param {{ntn?: string, status?: string, lastName?: string, firstName?: string}} msg
+ * @param {{jobId: string, ntn?: string, status?: string, lastName?: string, firstName?: string}} msg
  */
 async function onNicsResult(msg, sender) {
-  if (!sender.tab || !(sender.tab.url || "").startsWith(NICS_ORIGIN + "/")) {
-    return { ok: false, error: "Not allowed." };
-  }
-  const job = await getJob();
-  if (!job) return { ok: false, error: "No active background check." };
+  const { job, error } = await jobForNicsMessage(msg, sender);
+  if (error) return error;
 
-  // Sanity check: result page names should match the buyer.
+  // Sanity check: the result page must name the buyer, and the names must match.
   const b = job.buyer;
   const same = (x, y) => String(x || "").trim().toUpperCase() === String(y || "").trim().toUpperCase();
-  if ((msg.lastName && !same(msg.lastName, b.lastName)) || (msg.firstName && !same(msg.firstName, b.firstName))) {
+  if (!msg.lastName || !msg.firstName) {
+    return { ok: false, error: "Could not read the buyer's name on the NICS result page. Nothing was written; update the 4473 manually." };
+  }
+  if (!same(msg.lastName, b.lastName) || !same(msg.firstName, b.firstName)) {
     return { ok: false, error: "NICS result name does not match the buyer on the 4473. Nothing was written." };
   }
 
@@ -166,18 +209,19 @@ async function onNicsResult(msg, sender) {
   if (!res || !res.ok) return { ok: false, error: (res && res.error) || "4473 did not respond." };
 
   const r = res.results || {};
-  // "declined" counts as handled: the user chose to keep their value; don't ask again.
-  const handled = (v) => v === "written" || v === "unchanged" || v === "declined";
+  // "pending" counts as handled: the field already held a different value, and the 4473 tab
+  // now shows the NICS value with Replace / Keep buttons. The choice is the user's from here.
+  const handled = (v) => v === "written" || v === "unchanged" || v === "pending";
   if (handled(r.q27a)) job.written.a = true;
   if (handled(r.q27b)) job.written.b = true;
   if (handled(r.q27c)) job.written.c = true;
 
   if (decision.action === "final" && job.written.c) {
     await clearJob("completed");
-    return { ok: true, decision: decision.action, wrote: true, done: true };
+    return { ok: true, decision: decision.action, wrote: true, done: true, results: r };
   }
   await saveJob(job);
-  return { ok: true, decision: decision.action, wrote: true, done: false };
+  return { ok: true, decision: decision.action, wrote: true, done: false, results: r };
 }
 
 // ---------------------------------------------------------------------------
@@ -196,9 +240,21 @@ const handlers = {
   [Msg.NICS_PROGRESS]: onNicsProgress,
 };
 
+/**
+ * Everything that reads or changes the job runs one at a time, in arrival order. Handlers
+ * read the job, await something (a storage write, the 4473 tab's answer) and save it back;
+ * run side by side, one could bring back a job another just cleared, or overwrite a newer one.
+ */
+let queue = Promise.resolve();
+function serialized(fn) {
+  const run = queue.then(fn);
+  queue = run.catch(() => {}); // a failed task must not block the ones behind it
+  return run;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || !msg || !handlers[msg.type]) return false;
-  handlers[msg.type](msg, sender)
+  if (sender.id !== chrome.runtime.id || !msg || !Object.hasOwn(handlers, msg.type)) return false;
+  serialized(() => handlers[msg.type](msg, sender))
     .then(sendResponse)
     .catch((err) => {
       XRT.warn("Handler failed:", msg.type, err && err.message);
@@ -207,11 +263,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return true; // async response
 });
 
-chrome.tabs.onRemoved.addListener(async (tabId) => {
-  const job = await getJob();
-  if (job && job.sourceTabId === tabId) await clearJob("4473 tab closed");
+chrome.tabs.onRemoved.addListener((tabId) => {
+  serialized(async () => {
+    const job = await getJob();
+    if (job && job.sourceTabId === tabId) await clearJob("4473 tab closed");
+  }).catch((err) => XRT.warn("Tab cleanup failed:", err && err.message));
 });
 
-chrome.alarms.onAlarm.addListener(async (alarm) => {
-  if (alarm.name === TTL_ALARM) await clearJob("expired");
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name !== TTL_ALARM) return;
+  serialized(() => clearJob("expired")).catch((err) => XRT.warn("Expiry failed:", err && err.message));
 });

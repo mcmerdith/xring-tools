@@ -66,6 +66,7 @@ function manifestRefs(m) {
   Object.values(m.icons || {}).forEach(add);
   for (const cs of m.content_scripts || []) [...(cs.js || []), ...(cs.css || [])].forEach(add);
   add(m.options_page);
+  add(m.options_ui && m.options_ui.page);
   return refs;
 }
 

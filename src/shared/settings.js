@@ -12,18 +12,35 @@
   const XRT = (root.XRT = root.XRT || {});
   const KEY = "settings";
 
-  /** Flag definitions. The popup renders a toggle for each, in this order. */
+  /**
+   * Flag definitions, in display order. `page` says where the toggle lives:
+   *   "popup"   everyday settings in the toolbar popup;
+   *   "options" the options page (right-click the icon → Options). Deliberately out of the way.
+   */
   const FLAGS = Object.freeze([
     {
       key: "autoContinue",
+      page: "popup",
       label: "Auto-continue",
       help: "Click Continue after a step fills with no problems. Always stops at the Verify page; never clicks Finish.",
       default: false,
     },
     {
-      key: "fillUpin",
-      label: "Fill UPIN",
-      help: "NICS checks UPINs against its database. Keep off while testing with made-up UPINs.",
+      key: "nicsSameTab",
+      page: "popup",
+      label: "Open NICS actions in the same tab",
+      help: "Submit a Search, Check NTN Status, etc. replace the current NICS tab instead of opening a new one. Ctrl+click still opens a new tab.",
+      default: true,
+    },
+    {
+      /**
+       * For testing with made-up 4473s. Currently: don't fill UPIN (NICS checks UPINs against
+       * its database). Add other test-only behavior here; every page shows a warning while on.
+       */
+      key: "devMode",
+      page: "options",
+      label: "Dev Mode",
+      help: "For testing with made-up 4473s only. Skips the UPIN (NICS checks UPINs against its database). Never use it for real background checks.",
       default: false,
     },
   ]);

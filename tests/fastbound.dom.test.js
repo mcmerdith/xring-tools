@@ -45,7 +45,10 @@ function load() {
     return realPost(data, origin);
   };
 
-  for (const f of ["src/shared/xrt.js", "src/shared/buyer.js", "src/shared/ui.js", "src/content/fastbound.js"]) {
+  // Same order as the manifest's FastBound content_scripts entry.
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
+  const scripts = manifest.content_scripts.find((c) => c.js.includes("src/content/fastbound.js")).js;
+  for (const f of scripts) {
     window.eval(fs.readFileSync(path.join(ROOT, f), "utf8"));
   }
 
@@ -77,6 +80,14 @@ test("handshake announces installed + version to the page origin", { skip: !have
   assert.equal(hs.data.fastBound.extension.installed, true);
   assert.equal(hs.data.fastBound.extension.manifest.version, "0.1.0");
   assert.equal(hs.origin, "https://cloud.fastbound.com");
+});
+
+test("tab title is '<buyer> - 4473' and stays after the page rewrites it", { skip: !haveCapture }, async () => {
+  const { window } = load();
+  assert.equal(window.document.title, "Test E Tester IV - 4473");
+  window.document.title = "Edit 4473 - FastBound";
+  await tick();
+  assert.equal(window.document.title, "Test E Tester IV - 4473");
 });
 
 test("buyer data + scraped Q10/Q20 are sent to the service worker", { skip: !haveCapture }, async () => {
@@ -140,9 +151,46 @@ test("Q27 write-back fills a/b/c and fires page events", { skip: !haveCapture },
   const again = await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, ntn: "ABC123XYZ", response: "Proceed" });
   assert.deepEqual(plain(again.results), { q27b: "unchanged", q27c: "unchanged" });
 
-  // A different NTN asks before replacing.
-  await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, ntn: "ZZZ999ZZZ" });
-  assert.equal(confirms.length, 1);
+});
+
+test("Q27 write-back asks on the page before replacing a different value", { skip: !haveCapture }, async () => {
+  const { window, callListener, confirms } = load();
+  const doc = window.document;
+  const ntn = doc.getElementById("Q27B_NicsStateTransactionNumber");
+  const asks = () => [...doc.getElementById("xrt-banner-host").shadowRoot.querySelectorAll(".box.ask")];
+  const click = (box, label) => [...box.querySelectorAll("button")].find((b) => b.textContent === label).click();
+  const write = (value) => callListener({ type: "xrt/q27/write", formUrl: FORM_URL, ntn: value });
+
+  await write("ABC123XYZ");
+
+  // A different NTN is not written; the page shows both values and waits.
+  const res = await write("ZZZ999ZZZ");
+  assert.deepEqual(plain(res.results), { q27b: "pending" });
+  assert.equal(ntn.value, "ABC123XYZ");
+  assert.equal(asks().length, 1);
+  assert.match(asks()[0].textContent, /Q27\.b already contains "ABC123XYZ".*ZZZ999ZZZ/);
+  assert.equal(confirms.length, 0, "no window.confirm (suppressed in background tabs)");
+
+  // Asking again for the same field replaces the question instead of stacking.
+  await write("YYY888YYY");
+  assert.equal(asks().length, 1);
+
+  click(asks()[0], "Keep current value");
+  assert.equal(ntn.value, "ABC123XYZ");
+  assert.equal(asks().length, 0);
+
+  await write("ZZZ999ZZZ");
+  click(asks()[0], "Replace with NICS value");
+  assert.equal(ntn.value, "ZZZ999ZZZ");
+  assert.equal(asks().length, 0);
+
+  // Q27.c works the same way.
+  await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, response: "Proceed" });
+  const c = await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, response: "Denied" });
+  assert.deepEqual(plain(c.results), { q27c: "pending" });
+  assert.equal(doc.getElementById("Q27C_NicsResponseProceed").checked, true);
+  click(asks()[0], "Replace with NICS value");
+  assert.equal(doc.getElementById("Q27C_NicsResponseDenied").checked, true);
 });
 
 test("Q27 write-back refuses a different 4473", { skip: !haveCapture }, async () => {

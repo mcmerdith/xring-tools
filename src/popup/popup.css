@@ -87,6 +87,15 @@ p {
   color: #fff;
 }
 
+.devmode {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--bad);
+  color: #fff;
+  font-weight: 600;
+}
+
 .warnings {
   margin-top: 6px;
   padding: 6px 8px;

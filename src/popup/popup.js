@@ -1,21 +1,15 @@
 /**
  * Popup: status of the active background check + feature-flag settings.
  *
- * Buyer data is fetched from the service worker on open and only shown; nothing is stored here.
+ * The popup only ever receives the buyer's name and the job's progress, never the buyer record.
  */
 (function () {
   "use strict";
 
-  const { Msg, Buyer, Settings } = XRT;
+  const { Msg, Settings, FlagList, STEP_TITLE } = XRT;
   const $ = (id) => document.getElementById(id);
 
-  const STEP_TITLE = {
-    subject: "Subject Data",
-    race: "Race and Ethnicity",
-    addinfo: "Additional Info",
-    verify: "Verify",
-  };
-  const STEP_NO = { subject: 1, race: 2, addinfo: 3, verify: 4 };
+  const STEPS = Object.keys(STEP_TITLE); // in order
 
   let job = null;
 
@@ -31,7 +25,7 @@
       if (p.state === "final") return [`Result: ${status || "final"}`, "state-ok"];
       return [`Status: ${status || "submitted"}. Waiting for a final status.`, ""];
     }
-    const title = `${STEP_NO[p.step] || "?"}/4 ${STEP_TITLE[p.step] || p.step}`;
+    const title = `${STEPS.indexOf(p.step) + 1 || "?"}/${STEPS.length} ${STEP_TITLE[p.step] || p.step}`;
     switch (p.state) {
       case "filling":
         return [`${title}: filling...`, ""];
@@ -51,7 +45,7 @@
     $("active").hidden = !job;
     if (!job) return;
 
-    $("buyer").textContent = Buyer.displayName(job.buyer) || "(no name)";
+    $("buyer").textContent = job.buyerName || "(no name)";
 
     const [text, cls] = describeProgress(job.progress, job.status);
     const step = $("step");
@@ -66,13 +60,13 @@
     const mins = Math.max(0, Math.round((job.expiresAt - Date.now()) / 60000));
     $("expires").textContent = `in ${mins} min`;
 
-    const warn = (job.warnings || []).filter((w) => !Buyer.isInfoWarning(w));
+    const warn = (job.warnings || []).filter((w) => w.level === "manual");
     const box = $("warnings");
     box.hidden = !warn.length;
     box.replaceChildren(
       ...warn.map((w) => {
         const d = document.createElement("div");
-        d.textContent = w;
+        d.textContent = w.text;
         return d;
       })
     );
@@ -129,27 +123,13 @@
   // Settings
   // ---------------------------------------------------------------------------
 
+  function showDevMode(s) {
+    $("devmode").hidden = !s.devMode;
+  }
+
+  /** Only the everyday flags; the rest live on the options page. */
   async function renderFlags() {
-    const current = await Settings.load();
-    const host = $("flags");
-    host.replaceChildren(
-      ...Settings.FLAGS.map((f) => {
-        const label = document.createElement("label");
-        label.className = "flag";
-        const box = document.createElement("input");
-        box.type = "checkbox";
-        box.checked = !!current[f.key];
-        box.addEventListener("change", () => Settings.save({ [f.key]: box.checked }));
-        const name = document.createElement("span");
-        name.className = "name";
-        name.textContent = f.label;
-        const help = document.createElement("span");
-        help.className = "help";
-        help.textContent = f.help;
-        label.append(box, name, help);
-        return label;
-      })
-    );
+    showDevMode(await FlagList.render($("flags"), "popup"));
   }
 
   // ---------------------------------------------------------------------------
@@ -157,6 +137,7 @@
   $("version").textContent = `v${chrome.runtime.getManifest().version}`;
   wireButtons();
   renderFlags();
+  Settings.onChange(showDevMode);
   refresh();
 
   // Live updates while the popup is open.

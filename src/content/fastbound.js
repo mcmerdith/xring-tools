@@ -6,7 +6,8 @@
  *    normalize, and hand it to the service worker (which opens NICS).
  * 3. Write NICS results back into Q27.a/b/c when the service worker sends them.
  *
- * Depends on (loaded first via manifest): shared/xrt.js, shared/buyer.js, shared/ui.js
+ * Depends on (loaded first via manifest): shared/xrt.js, shared/buyer.js, shared/settings.js,
+ *             shared/ui.js, shared/input.js
  */
 (function () {
   "use strict";
@@ -127,7 +128,16 @@
       return;
     }
 
-    const { buyer, warnings } = Buyer.normalize(payload, { arn: scrapeQ20(), residence: scrapeQ10() });
+    let buyer, warnings;
+    try {
+      ({ buyer, warnings } = Buyer.normalize(payload, { arn: scrapeQ20(), residence: scrapeQ10() }));
+    } catch (err) {
+      XRT.warn("Could not normalize payload:", err && err.name);
+      UI.banner({ level: "error", title: "FastBound sent background check data in an unexpected format." });
+      return;
+    }
+    const manual = warnings.filter((w) => w.level === "manual");
+    if (!buyerNameOnPage() && Buyer.displayName(buyer)) UI.pinTitle(`${Buyer.displayName(buyer)} - 4473`);
 
     try {
       const res = await chrome.runtime.sendMessage({
@@ -138,14 +148,19 @@
       });
       if (!res || !res.ok) throw new Error((res && res.error) || "No response");
       UI.banner({
-        level: warnings.length ? "warning" : "info",
+        level: manual.length ? "warning" : "info",
         title: "Opening NICS. Fields will fill automatically on each step.",
-        lines: warnings,
+        lines: warnings.map((w) => w.text),
         timeoutMs: warnings.length ? 0 : 8000,
       });
     } catch (err) {
       XRT.warn("JOB_START failed:", err && err.message);
-      UI.banner({ level: "error", title: "Could not start the background check. Try the button again." });
+      UI.banner({
+        level: "error",
+        title: XRT.extensionAlive()
+          ? "Could not start the background check. Try the button again."
+          : "X-Ring Tools was updated. Reload this page, then click the button again.",
+      });
     }
   }
 
@@ -153,49 +168,67 @@
   // Q27 write-back
   // ---------------------------------------------------------------------------
 
-  function nativeSetValue(el, value) {
-    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
-  }
-
   /** Set a text/date field the way a user would, so jQuery/datetimepicker/dirty-tracking see it. */
-  function typeInto(el, value) {
-    el.focus();
-    nativeSetValue(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new Event("change", { bubbles: true }));
-    el.blur();
-    el.dispatchEvent(new FocusEvent("blur"));
+  const typeInto = XRT.Input.type;
+
+  /**
+   * A Q27 field already holds a different value: never overwrite it silently. Show both values
+   * on the page and let the user choose. The question waits there until they answer (this tab
+   * is usually in the background when NICS results arrive).
+   */
+  function askReplace(label, current, value, replace) {
+    UI.ask({
+      id: label,
+      title: `${label} already contains "${current}".`,
+      lines: [`NICS value: "${value}"`],
+      actions: [
+        { label: "Replace with NICS value", primary: true, onClick: replace },
+        { label: "Keep current value" },
+      ],
+    });
   }
 
   /**
-   * Fill a text field unless it already holds a different value the user hasn't agreed to replace.
-   * @returns {"written"|"unchanged"|"declined"|"missing"}
+   * Fill a text field. If it already holds a different value, ask instead of writing.
+   * @returns {"written"|"unchanged"|"pending"|"missing"}
    */
-  function fillText(el, value, label) {
+  function fillText(id, value, label) {
+    const el = document.getElementById(id);
     if (!el) return "missing";
     const current = el.value.trim();
     if (current === value) return "unchanged";
-    if (current && !window.confirm(`X-Ring Tools: ${label} already contains "${current}".\n\nReplace it with "${value}" from NICS?`)) {
-      return "declined";
+    const write = () => {
+      const target = document.getElementById(id);
+      if (!target) return;
+      typeInto(target, value);
+      UI.highlight(target);
+    };
+    if (current) {
+      askReplace(label, current, value, write);
+      return "pending";
     }
-    typeInto(el, value);
-    UI.highlight(el);
+    write();
     return "written";
   }
 
+  /** @returns {"written"|"unchanged"|"pending"|"missing"} */
   function fillQ27c(response) {
-    const radios = document.querySelectorAll("input[type=radio][name='Q27C_NicsResponse']");
-    if (!radios.length) return "missing";
-    const target = [...radios].find((r) => r.value === response);
+    const radios = () => [...document.querySelectorAll("input[type=radio][name='Q27C_NicsResponse']")];
+    const target = radios().find((r) => r.value === response);
     if (!target) return "missing";
     if (target.checked) return "unchanged";
-    const current = [...radios].find((r) => r.checked);
-    if (current && !window.confirm(`X-Ring Tools: Q27.c is already "${current.value}".\n\nChange it to "${response}" from NICS?`)) {
-      return "declined";
+    const write = () => {
+      const radio = radios().find((r) => r.value === response);
+      if (!radio) return;
+      radio.click(); // runs FastBound's Q27/Q36 state logic
+      UI.highlight(radio.closest("label") || radio);
+    };
+    const current = radios().find((r) => r.checked);
+    if (current) {
+      askReplace("Q27.c", current.value, response, write);
+      return "pending";
     }
-    target.click(); // runs FastBound's Q27/Q36 state logic
-    UI.highlight(target.closest("label") || target);
+    write();
     return "written";
   }
 
@@ -207,20 +240,27 @@
     }
 
     const results = {};
-    if (msg.date) results.q27a = fillText(document.getElementById("Q27A_Transmitted"), msg.date, "Q27.a");
-    if (msg.ntn) results.q27b = fillText(document.getElementById("Q27B_NicsStateTransactionNumber"), msg.ntn, "Q27.b");
+    if (msg.date) results.q27a = fillText("Q27A_Transmitted", msg.date, "Q27.a");
+    if (msg.ntn) results.q27b = fillText("Q27B_NicsStateTransactionNumber", msg.ntn, "Q27.b");
     if (msg.response) results.q27c = fillQ27c(msg.response);
 
-    const written = Object.entries(results).filter(([, v]) => v === "written").map(([k]) => k.replace("q27", "Q27."));
-    const problems = Object.entries(results)
-      .filter(([, v]) => v === "missing" || v === "declined")
-      .map(([k, v]) => `${k.replace("q27", "Q27.")}: ${v === "missing" ? "field not found" : "left unchanged"}`);
+    const withStatus = (status) =>
+      Object.entries(results).filter(([, v]) => v === status).map(([k]) => k.replace("q27", "Q27."));
+    const written = withStatus("written");
+    const pending = withStatus("pending");
+    const missing = withStatus("missing");
 
-    if (written.length || problems.length) {
+    if (written.length || pending.length || missing.length) {
+      let title = "NICS results not written.";
+      if (written.length) title = `Filled ${written.join(", ")} from NICS. Review and click Save.`;
+      else if (pending.length) title = "NICS results arrived. Choose which values to keep below.";
       UI.banner({
-        level: problems.length ? "warning" : "success",
-        title: written.length ? `Filled ${written.join(", ")} from NICS. Review and click Save.` : "NICS results not written.",
-        lines: problems,
+        level: pending.length || missing.length ? "warning" : "success",
+        title,
+        lines: [
+          ...missing.map((q) => `${q}: field not found`),
+          ...pending.map((q) => `${q}: already has a different value (see below)`),
+        ],
       });
     }
     return { ok: true, results };
@@ -236,6 +276,28 @@
   // Init
   // ---------------------------------------------------------------------------
 
+  /** Buyer name from the 4473's contact link (".../Contacts/Edit/<id>?form4473Id=..."). */
+  function buyerNameOnPage() {
+    const a = document.querySelector("a[href*='/Contacts/Edit/'][href*='form4473Id=']");
+    return a ? a.textContent.replace(/\s+/g, " ").trim() : "";
+  }
+
+  /** Tab title "<name> - 4473" once the name is on the page. */
+  function titleTab() {
+    const apply = () => {
+      const name = buyerNameOnPage();
+      if (name) UI.pinTitle(`${name} - 4473`);
+      return !!name;
+    };
+    if (apply()) return;
+    const mo = new MutationObserver(() => apply() && mo.disconnect());
+    mo.observe(document.body, { childList: true, subtree: true });
+    setTimeout(() => mo.disconnect(), 30000);
+  }
+
   window.addEventListener("message", onWindowMessage);
   announce();
+  titleTab();
+  XRT.Settings.load().then((s) => UI.devModeStrip(s.devMode));
+  XRT.Settings.onChange((s) => UI.devModeStrip(s.devMode));
 })();

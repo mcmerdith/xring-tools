@@ -11,6 +11,10 @@
       <span id="version" class="muted"></span>
     </header>
 
+    <div id="devmode" class="devmode" role="alert" hidden>
+      DEV MODE is on. Do not use it for real background checks.
+    </div>
+
     <section id="status" aria-live="polite">
       <div id="idle" hidden>
         <p class="muted">No background check in progress.</p>
@@ -57,8 +61,8 @@
     </section>
 
     <script src="../shared/xrt.js"></script>
-    <script src="../shared/buyer.js"></script>
     <script src="../shared/settings.js"></script>
+    <script src="../shared/flag-list.js"></script>
     <script src="popup.js"></script>
   </body>
 </html>

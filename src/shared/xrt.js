@@ -34,8 +34,11 @@
     PAYLOAD_VERSION: 2,
   });
 
-  /** Fixed destination. Never open a URL supplied by a page. */
-  XRT.NICS_START_URL = "https://www.cjis.gov/";
+  /**
+   * Fixed destination. Never open a URL supplied by a page (FastBound's payload says
+   * "https://www.cjis.gov/", which often fails to load; the PRServletSSO entry point is reliable).
+   */
+  XRT.NICS_START_URL = "https://www.cjis.gov/nics/PRServletSSO";
 
   /** chrome.storage.session keys. Session storage is RAM only; never use local/sync. */
   XRT.StorageKey = Object.freeze({
@@ -44,8 +47,31 @@
 
   // Feature flags (auto-continue, UPIN, ...) live in shared/settings.js and the popup.
 
-  /** Jobs expire after this long even if never completed. */
-  XRT.JOB_TTL_MINUTES = 30;
+  /**
+   * Jobs expire after this long even if never completed. NICS can take a full 30 minutes to
+   * return a status, so this has to be comfortably longer than that.
+   */
+  XRT.JOB_TTL_MINUTES = 60;
+
+  /** NICS E-Check steps, in order, with the titles shown to the user. */
+  XRT.STEP_TITLE = Object.freeze({
+    subject: "Subject Data",
+    race: "Race and Ethnicity",
+    addinfo: "Additional Info",
+    verify: "Verify",
+  });
+
+  /**
+   * False once the extension has been updated or reloaded under an open page: the old content
+   * script keeps running but can no longer reach the extension until the page is reloaded.
+   */
+  XRT.extensionAlive = function () {
+    try {
+      return !!(root.chrome && root.chrome.runtime && root.chrome.runtime.id);
+    } catch {
+      return false;
+    }
+  };
 
   /** 4473 Q27.c radio values. */
   XRT.Q27cResponse = Object.freeze({

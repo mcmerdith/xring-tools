@@ -6,10 +6,11 @@
  *   Continue after a step fills cleanly; always stops at Verify and never clicks Finish.
  * - On the result page, watches NTN + status and reports them to the service worker,
  *   which decides what to write back to the 4473.
- * - On a Delayed result, fills the residence-address modal when it can identify the fields.
+ * - When Retrieve Status opens the residence-address modal (a check that is about to be
+ *   Delayed), fills it when it can identify the fields.
  *
  * Depends on: shared/xrt.js, shared/buyer.js, shared/nics-status.js, shared/country-codes.js,
- *             shared/ui.js, content/nics-fill.js
+ *             shared/settings.js, shared/ui.js, shared/input.js, content/nics-fill.js
  */
 (function () {
   "use strict";
@@ -23,15 +24,10 @@
     SearchReuestAddInfo: "addinfo",
     VerifySearchInformationSFWrapper: "verify",
   };
-  const STEP_TITLE = {
-    subject: "Subject Data",
-    race: "Race and Ethnicity",
-    addinfo: "Additional Info",
-    verify: "Verify",
-  };
+  const STEP_TITLE = XRT.STEP_TITLE;
 
   const state = {
-    job: null, // kept in this page's memory for its lifetime (the SW may clear its copy first)
+    job: null, // this page's copy; re-checked against the SW before each step, dropped when done
     filled: new Set(), // steps already auto-filled on this page load
     busy: false,
     lastResultKey: "",
@@ -143,18 +139,25 @@
   /**
    * Resolve a place (state of residence, place of birth, country) to its NICS 2-letter code
    * locally, so it can be written directly instead of going through the search popup.
+   *
+   * FastBound sends U.S. states as 2-letter codes and countries as full names, so anything
+   * longer than 2 letters is a country name. State names are never looked up: "GEORGIA" is the
+   * country (GD), not the state (GA).
+   *
+   * @param {string} value
+   * @param {boolean} allowCountry false for State of Residence, which only takes a state code
    * @returns {string|null}
    */
-  function placeCode(value) {
+  function placeCode(value, allowCountry) {
     const v = String(value || "").trim().toUpperCase();
     if (!v) return null;
-    if (/^[A-Z]{2}$/.test(v)) return v; // already a code (FastBound sends states as codes)
-    return XRT.StateCodes.codeFor(v) || CountryCodes.codeFor(v) || null;
+    if (/^[A-Z]{2}$/.test(v)) return v; // already a code
+    return allowCountry ? CountryCodes.codeFor(v) : null;
   }
 
   /** Batch item for a code-valued autocomplete, or null when it needs the popup. */
-  function placeItem(sel, value, label) {
-    const code = placeCode(value);
+  function placeItem(sel, value, label, allowCountry) {
+    const code = placeCode(value, allowCountry);
     return code ? { kind: "code", sel, value: code, label, place: value } : null;
   }
 
@@ -201,9 +204,9 @@
   }
 
   /** Place field as a batch item: direct code when resolvable, else via the popup. */
-  function place(sel, value, label) {
+  function place(sel, value, label, { allowCountry = true } = {}) {
     if (!value) return { kind: "text", sel, value: "", label }; // reports "skipped"
-    return placeItem(sel, value, label) || { popup: { sel, value, label } };
+    return placeItem(sel, value, label, allowCountry) || { popup: { sel, value, label } };
   }
 
   /**
@@ -243,7 +246,7 @@
         { kind: "text", sel: "input[type=text][name$='$pSubject$pFIRST_NAME']", value: b.firstName, label: "First name" },
         middleTextItem(middleSel, b.middle),
         b.suffix && { kind: "select", sel: "select[name$='pCADENCE_CODE']", value: b.suffix, label: "Suffix" },
-        place("input[type=text][name$='STATE_CODE']", b.stateOfResidence, "State of residence"),
+        place("input[type=text][name$='STATE_CODE']", b.stateOfResidence, "State of residence", { allowCountry: false }),
         place("input[type=text][name$='POB_CODE']", b.placeOfBirth, "Place of birth"),
         { kind: "text", sel: "input[type=text][name$='pHeightString']", value: b.height, label: "Height" },
         { kind: "text", sel: "input[type=text][name$='pWeightString']", value: b.weight, label: "Weight" },
@@ -256,10 +259,11 @@
           opts: { removeDataValue: true },
         },
         b.ssn && { kind: "text", sel: "input[type=text][name$='$pSSN']", value: b.ssn, label: "SSN" },
-        b.upin && state.settings.fillUpin && { kind: "text", sel: "input[type=text][name$='$pUPIN']", value: b.upin, label: "UPIN" },
+        b.upin && !state.settings.devMode && { kind: "text", sel: "input[type=text][name$='$pUPIN']", value: b.upin, label: "UPIN" },
       ].filter(Boolean);
 
       const r = await stacked(items);
+      if (b.upin && state.settings.devMode) r.push({ label: "UPIN", status: "info", note: "not filled (Dev Mode)" });
       // After the burst has settled: IO/NMN (needs Middle Name processed), then a final check.
       r.push(...(await fillMiddleName(middleSel, b.middle)));
       r.push(...(await ensureMiddleName(middleSel, b.middle)));
@@ -297,10 +301,10 @@
       }
 
       items.push({ kind: "select", sel: "select[name$='CITIZEN_STATUS_CODE']", value: b.citizenship, label: "Citizenship" });
-      const exc = F.$("select[name$='EXC_CODE']");
-      if (exc && F.isVisible(exc)) {
-        items.push({ kind: "select", sel: "select[name$='EXC_CODE']", value: b.visaException, label: "Visa exception (21.m.2)" });
-      }
+      const excSel = "select[name$='EXC_CODE']";
+      const excShowing = () => F.isVisible(F.$(excSel));
+      const excInBurst = excShowing();
+      if (excInBurst) items.push({ kind: "select", sel: excSel, value: b.visaException, label: "Visa exception (21.m.2)" });
       r.push(...(await stacked(items)));
 
       // Country of citizenship only shows after the citizenship refresh.
@@ -312,11 +316,8 @@
             ? await stacked([place(sel, b.citizenshipCountry, "Country of citizenship")])
             : [{ label: "Country of citizenship", status: "failed", note: "field did not appear" }])
         );
-        // EXC_CODE may only appear for non-citizens.
-        const exc2 = F.$("select[name$='EXC_CODE']");
-        if (!(exc && F.isVisible(exc)) && exc2 && F.isVisible(exc2)) {
-          r.push(await F.select("select[name$='EXC_CODE']", b.visaException, "Visa exception (21.m.2)"));
-        }
+        // EXC_CODE may only appear for non-citizens, after the citizenship refresh.
+        if (!excInBurst && excShowing()) r.push(await F.select(excSel, b.visaException, "Visa exception (21.m.2)"));
       }
       return r;
     },
@@ -395,6 +396,19 @@
 
   const isProblem = (x) => x.status === "manual" || x.status === "failed";
 
+  /**
+   * One report entry per field. A field can be touched twice in a step (e.g. Middle Name is
+   * typed in the burst, then checked again by the IO/NMN handling, which reports "unchanged"):
+   * the later entry wins, except that an "unchanged" never hides what really happened earlier.
+   */
+  function mergeReports(results) {
+    const byLabel = new Map();
+    for (const r of results) {
+      if (!byLabel.has(r.label) || r.status !== "unchanged") byLabel.set(r.label, r);
+    }
+    return [...byLabel.values()];
+  }
+
   function reportBanner(step, results, continuing) {
     const problems = results.filter(isProblem);
     const infos = results.filter((x) => x.status === "info");
@@ -415,7 +429,35 @@
 
   /** Tell the SW (popup status panel) where we are. Step names and counts only. */
   function reportProgress(step, stepState, problems = 0) {
-    chrome.runtime.sendMessage({ type: Msg.NICS_PROGRESS, step, state: stepState, problems }).catch(() => {});
+    const jobId = state.job && state.job.id;
+    try {
+      chrome.runtime.sendMessage({ type: Msg.NICS_PROGRESS, jobId, step, state: stepState, problems }).catch(() => {});
+    } catch {
+      // Extension updated under this page: sendMessage throws. Progress is only cosmetic.
+    }
+  }
+
+  /**
+   * Is the job this tab holds still the active one? It may have been cancelled, expired or
+   * replaced by a newer check since this page loaded. Unreachable service worker counts as no.
+   */
+  async function jobStillActive() {
+    try {
+      const reply = await chrome.runtime.sendMessage({ type: Msg.JOB_GET });
+      return !!(reply && reply.ok && reply.job && reply.job.id === state.job.id);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Forget the buyer: this tab's job is over (cancelled, expired or replaced). */
+  function dropJob() {
+    state.job = null;
+    UI.pinTitle(null);
+    UI.banner({
+      level: "info",
+      title: "This background check was cancelled, expired or replaced. Autofill has stopped in this tab.",
+    });
   }
 
   /** NICS's Continue button (never Finish: both share the same action, so match by text). */
@@ -439,20 +481,21 @@
       UI.banner({ level: "info", title: `Filling ${STEP_TITLE[step]} for ${Buyer.displayName(state.job.buyer)}...` });
       reportProgress(step, "filling");
       await F.waitIdle();
-      const results = await STEPS[step](state.job.buyer);
-      if (step === "subject" && state.job.warnings.length) {
-        results.push(
-          ...state.job.warnings.map((w) => ({ label: "Note", status: Buyer.isInfoWarning(w) ? "info" : "manual", note: w }))
-        );
+      const results = mergeReports(await STEPS[step](state.job.buyer));
+      if (step === "subject") {
+        // Notes from reading the 4473 ("manual" ones need the user, so they stop auto-continue).
+        results.push(...state.job.warnings.map((w) => ({ label: "Note", status: w.level, note: w.text })));
       }
       const problems = results.filter(isProblem).length;
       // Auto-continue: never on Verify (the user reviews and clicks Finish), never with problems.
-      const btn = state.settings.autoContinue && step !== "verify" && !problems ? continueButton() : null;
-      reportBanner(step, results, !!btn);
+      const willContinue = state.settings.autoContinue && step !== "verify" && !problems && !!continueButton();
+      reportBanner(step, results, willContinue);
       reportProgress(step, problems ? "attention" : "filled", problems);
-      if (btn) {
+      if (willContinue) {
         await F.waitIdle();
-        if (detectPage().step === step && state.settings.autoContinue) {
+        // Look the button up again: Pega may have replaced it while we waited.
+        const btn = continueButton();
+        if (btn && detectPage().step === step && state.settings.autoContinue) {
           XRT.log("Auto-continue from", step);
           btn.click();
           // If NICS rejects the step (validation error), it stays put. Say so.
@@ -520,6 +563,12 @@
     const decision = NicsStatus.decide(res.status);
     const ntnNote = res.ntn && !NicsStatus.ntnLooksValid(res.ntn) ? ["The NTN is not the usual 9 characters. Double-check Q27.b."] : [];
 
+    // This tab's page is now past the search form: keep only what the result page still needs
+    // (name for the title, residence for the Delayed modal) and let the rest (SSN, DOB, IDs) go.
+    state.job.submitted = true;
+    const { firstName, lastName, middle, suffix, residence } = state.job.buyer;
+    state.job.buyer = { firstName, lastName, middle, suffix, residence };
+
     if (decision.action === "wait") {
       reportProgress("result", "wait");
       UI.banner({ level: "info", title: "Search submitted. Click Retrieve Status when ready; the 4473 updates automatically.", lines: ntnNote });
@@ -533,27 +582,64 @@
 
     let reply;
     try {
-      reply = await chrome.runtime.sendMessage({ type: Msg.NICS_RESULT, ...res });
+      reply = await chrome.runtime.sendMessage({ type: Msg.NICS_RESULT, jobId: state.job.id, ...res });
     } catch {
       reply = { ok: false, error: "Extension not responding." };
+    }
+    if (!state.job) return; // dropped while waiting
+    if (reply && reply.stale) {
+      dropJob();
+      return;
     }
     if (!reply || !reply.ok) {
       state.lastResultKey = ""; // allow retry on the next change
       UI.banner({ level: "error", title: "Could not update the 4473.", lines: [(reply && reply.error) || "Unknown error."] });
       return;
     }
+    // What the 4473 did with each field: "written" | "unchanged" | "pending" | "missing".
+    const r = reply.results || {};
+    const fields = (status) => ["a", "b", "c"].filter((k) => r[`q27${k}`] === status).map((k) => `Q27.${k}`);
+    const notes = [
+      ...fields("missing").map((q) => `${q} was not found on the 4473. Enter it there manually.`),
+      // The 4473 already held a different value: the user chooses on the 4473 tab.
+      ...fields("pending").map((q) => `${q} already had a different value. Go to the 4473 tab to choose which to keep.`),
+      ...ntnNote,
+    ];
+    const attention = fields("missing").length + fields("pending").length > 0;
+
     if (decision.action === "writeAB") {
-      UI.banner({ level: "info", title: "Q27.a and Q27.b written to the 4473. Waiting for a final status (Retrieve Status).", lines: ntnNote });
-    } else {
+      UI.banner({
+        level: attention ? "warning" : "info",
+        title: "Q27.a and Q27.b sent to the 4473. Waiting for a final status (Retrieve Status).",
+        lines: notes,
+      });
+      return;
+    }
+    // Final status. The service worker ends the job once Q27.c is dealt with; if it could not
+    // be (field missing), say so instead of claiming success.
+    UI.banner({
+      level: attention ? "warning" : "success",
+      title: reply.done
+        ? `Q27 sent to the 4473 (${decision.response}). Review and click Save there.`
+        : `NICS says ${decision.response}, but the 4473 could not be fully updated. Finish Q27 there manually.`,
+      lines: notes,
+    });
+    if (reply.done) {
+      // Forget the buyer. (A Delayed status only shows after its address modal was submitted,
+      // so the residence isn't needed any more either.)
       state.finished = true;
-      UI.banner({ level: "success", title: `Q27 written to the 4473 (${decision.response}). Review and click Save there.`, lines: ntnNote });
-      if (decision.response === "Delayed") watchDelayedModal();
+      state.job = null;
     }
   }
 
   // ---------------------------------------------------------------------------
   // Delayed: residence-address modal (markup not captured yet; defensive)
   // ---------------------------------------------------------------------------
+  //
+  // Order of events: the result page shows New (or Researching); the user clicks Retrieve
+  // Status; if the check is going to be delayed, NICS opens this modal; only after the user
+  // submits it does the status become Delayed. So the modal is looked for on the result page
+  // *before* a final status, and the Delayed status itself is just another final status.
 
   function labelOf(el) {
     const parts = [];
@@ -570,9 +656,7 @@
     { key: "county", re: /county|parish|borough/ },
   ];
 
-  async function fillDelayedModal(dialog) {
-    const addr = state.job && state.job.buyer.residence;
-    if (!addr) return;
+  async function fillDelayedModal(dialog, addr) {
     const inputs = F.$$("input[type=text], input:not([type]), select, textarea", dialog).filter((e) => F.isVisible(e) && !e.disabled);
     const results = [];
     for (const { key, re } of ADDRESS_FIELDS) {
@@ -599,17 +683,15 @@
     });
   }
 
-  function watchDelayedModal() {
+  /** Result page, no final status yet: fill the address modal once, if it is showing. */
+  function checkDelayedModal() {
     if (state.delayedModalHandled) return;
-    const find = () =>
-      F.$$("[role=dialog], .modal-dialog, #modalWrapper, .pzModalDialog").find(
-        (d) => F.isVisible(d) && /address|residence/i.test(d.textContent)
-      );
-    F.waitFor(find, { timeout: 60000, interval: 300 }).then((dialog) => {
-      if (!dialog || state.delayedModalHandled) return;
-      state.delayedModalHandled = true;
-      fillDelayedModal(dialog).catch((e) => XRT.warn("Delayed modal fill failed:", e && e.message));
-    });
+    const dialog = F.$$("[role=dialog], .modal-dialog, #modalWrapper, .pzModalDialog").find(
+      (d) => F.isVisible(d) && /address|residence/i.test(d.textContent)
+    );
+    if (!dialog) return;
+    state.delayedModalHandled = true;
+    fillDelayedModal(dialog, state.job.buyer.residence).catch((e) => XRT.warn("Delayed modal fill failed:", e && e.message));
   }
 
   // ---------------------------------------------------------------------------
@@ -625,14 +707,37 @@
   async function evaluate() {
     if (state.busy || !state.job || state.finished) return;
     const page = detectPage();
-    if (page.kind === "step" && !state.filled.has(page.step)) {
+    if (page.kind === "step") {
+      if (state.job.submitted) return; // a new search, not this buyer's
+      UI.pinTitle(`${Buyer.displayName(state.job.buyer)} - E-Check`);
+      if (state.filled.has(page.step)) return;
+      // Re-check before every step: never fill for a check that is no longer the active one.
+      state.busy = true;
+      if (!(await jobStillActive())) {
+        state.busy = false;
+        dropJob();
+        return;
+      }
       await fillStep(page.step);
     } else if (page.kind === "result") {
+      UI.pinTitle(`${Buyer.displayName(state.job.buyer)} - E-Check`);
+      checkDelayedModal();
       await handleResult();
     }
   }
 
+  /** Settings apply to every NICS page, job or not (same-tab actions, Dev Mode strip). */
+  function applySettings(s) {
+    state.settings = s;
+    // Tell the MAIN-world same-tab script (nics-sametab.js) whether it's enabled.
+    document.documentElement.setAttribute("data-xrt-same-tab", s.nicsSameTab ? "on" : "off");
+    UI.devModeStrip(s.devMode);
+  }
+
   async function init() {
+    XRT.Settings.onChange(applySettings);
+    applySettings(await XRT.Settings.load());
+
     let reply;
     try {
       reply = await chrome.runtime.sendMessage({ type: Msg.JOB_GET });
@@ -641,8 +746,6 @@
     }
     if (!reply || !reply.ok || !reply.job) return; // no active job: stay out of the way
     state.job = reply.job;
-    state.settings = await XRT.Settings.load();
-    XRT.Settings.onChange((s) => (state.settings = s));
 
     new MutationObserver(schedule).observe(document.body, {
       childList: true,

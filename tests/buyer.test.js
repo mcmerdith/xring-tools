@@ -143,25 +143,41 @@ test("normalize: citizen ignores Q20; hyphenated ID is sanitized with a warning"
   const { buyer, warnings } = Buyer.normalize(makePayload({ citizenship: "C", mnu: "D123-4567" }), scraped);
   assert.equal(buyer.arn, null);
   assert.deepEqual(buyer.id, { type: "DL", number: "D1234567", sanitized: true });
-  assert.ok(warnings.some((w) => /special characters/.test(w)));
+  // Informational: the extension already fixed it, so it doesn't hold up auto-continue.
+  assert.deepEqual(warnings, [{ level: "info", text: "ID number had special characters removed." }]);
+});
+
+test("normalize: a partial SSN is dropped with a warning, never sent to NICS", () => {
+  const p = makePayload();
+  p.pages[0].fields.find((f) => /SSN/.test(f.id)).value = "123-45";
+  const { buyer, warnings } = Buyer.normalize(p, scraped);
+  assert.equal(buyer.ssn, "");
+  assert.ok(warnings.some((w) => w.level === "manual" && /SSN/.test(w.text)));
+});
+
+test("normalize: malformed pages are skipped, not thrown on", () => {
+  const p = makePayload();
+  p.pages.push(null, "junk", { title: "no fields" });
+  assert.equal(Buyer.normalize(p, scraped).buyer.lastName, "Tester");
 });
 
 test("normalize: non-citizen without Q20 warns", () => {
   const { buyer, warnings } = Buyer.normalize(makePayload(), { arn: "" });
   assert.equal(buyer.arn, null);
-  assert.ok(warnings.some((w) => /Q20/.test(w)));
+  assert.ok(warnings.some((w) => w.level === "manual" && /Q20/.test(w.text)));
 });
 
 test("normalize: NMN and blank middle names", () => {
   assert.equal(Buyer.normalize(makePayload({ middle: "NMN", io: false }), scraped).buyer.middle.mode, "nmn");
   const blank = Buyer.normalize(makePayload({ middle: "", io: false }), scraped);
   assert.equal(blank.buyer.middle.mode, "missing");
-  assert.ok(blank.warnings.some((w) => /Middle name/.test(w)));
+  assert.ok(blank.warnings.some((w) => w.level === "manual" && /Middle name/.test(w.text)));
 });
 
 test("warnings never contain buyer values", () => {
   const { warnings } = Buyer.normalize(makePayload({ citizenship: "C", mnu: "D123-4567" }), { arn: "" });
-  const joined = warnings.join(" ");
+  assert.ok(warnings.length > 0);
+  const joined = warnings.map((w) => w.text).join(" ");
   for (const secret of ["Tester", "D1234567", "123456789", "000111222"]) {
     assert.ok(!joined.includes(secret), `warning leaked ${secret}`);
   }
