@@ -4,6 +4,6 @@ reference/
 # Dev tooling
 node_modules/
 
-# Build output: build/ is the loadable extension (npm run build), dist/ the Web Store zips
+# Build output: build/ is the loadable extension (pnpm build), dist/ the Web Store zips
 build/
 dist/

@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "X-Ring Tools Chrome extension. Source is TypeScript in src/; `npm run build` produces the loadable extension in build/.",
+  "description": "X-Ring Tools Chrome extension. Source is TypeScript in src/; `pnpm build` produces the loadable extension in build/.",
+  "packageManager": "pnpm@12.29.0",
   "engines": {
     "node": ">=22.18"
   },
@@ -11,9 +12,9 @@
     "build": "node tools/build.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "npm run build && node --test \"tests/*.test.js\"",
-    "check": "npm run typecheck && npm run lint && npm test",
-    "package": "npm run check && node tools/package.js"
+    "test": "pnpm run build && node --test \"tests/*.test.js\"",
+    "check": "pnpm run typecheck && pnpm run lint && pnpm test",
+    "package": "pnpm run check && node tools/package.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

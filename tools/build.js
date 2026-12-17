@@ -6,7 +6,7 @@
  * can't be ES modules that import other files without a bundler). Everything else in src/
  * that isn't TypeScript (manifest, HTML, CSS) and icons/ is copied as it is.
  *
- * Usage: npm run build
+ * Usage: pnpm build
  */
 import fs from "node:fs";
 import path from "node:path";

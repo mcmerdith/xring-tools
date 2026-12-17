@@ -222,10 +222,16 @@ function askReplace(label: string, current: string, value: string, replace: () =
     lines: [`NICS value: "${value}"`],
     actions: [
       { label: "Replace with NICS value", primary: true, onClick: replace },
-      { label: "Keep current value" },
+      { label: "Keep current value", onClick: () => kept.set(label, value) },
     ],
   });
 }
+
+/**
+ * NICS values the user turned down ("Keep current value"), by field. The service worker sends
+ * the same values again with later results; the same question is not asked twice.
+ */
+const kept = new Map<string, string>();
 
 /** Fill a text field. If it already holds a different value, ask instead of writing. */
 function fillText(id: string, value: string, label: string): Q27Outcome {
@@ -237,6 +243,7 @@ function fillText(id: string, value: string, label: string): Q27Outcome {
   if (!el) return "missing";
   const current = el.value.trim();
   if (current === value) return "unchanged";
+  if (current && kept.get(label) === value) return "kept";
   const write = (): void => {
     const target = find();
     if (!target) return;
@@ -266,6 +273,7 @@ function fillQ27c(response: string): Q27Outcome {
     UI.highlight(radio.closest("label") || radio);
   };
   const current = radios().find((r) => r.checked);
+  if (current && kept.get("Q27.c") === response) return "kept";
   if (current) {
     askReplace("Q27.c", current.value, response, write);
     return "pending";
@@ -277,7 +285,7 @@ function fillQ27c(response: string): Q27Outcome {
 function writeQ27(msg: Q27WriteMsg): Q27WriteReply {
   const here = (window.location.origin + window.location.pathname).toLowerCase();
   if (!msg.formUrl || msg.formUrl.toLowerCase() !== here) {
-    return { ok: false, error: "This tab is not the 4473 the background check came from." };
+    return { ok: false, code: "wrong-form", error: "This tab is not the 4473 the background check came from." };
   }
 
   const results: Q27Results = {};

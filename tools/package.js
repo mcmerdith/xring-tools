@@ -13,7 +13,7 @@
  *   - the version hasn't been packaged before (the Web Store needs a higher version for
  *     every upload). Use --force to overwrite an existing zip of the same version.
  *
- * Usage: npm run package          (builds and runs the tests first)
+ * Usage: pnpm package          (builds and runs the tests first)
  *        node tools/package.js [--force]     (expects an up-to-date build/)
  */
 import fs from "node:fs";
@@ -33,7 +33,7 @@ function fail(msg) {
 
 /** All files under build/, as forward-slash paths relative to it. */
 function collect() {
-  if (!fs.existsSync(path.join(BUILD, "manifest.json"))) fail("build/ is missing or incomplete. Run: npm run build");
+  if (!fs.existsSync(path.join(BUILD, "manifest.json"))) fail("build/ is missing or incomplete. Run: pnpm build");
   const out = [];
   const walk = (rel) => {
     const abs = path.join(BUILD, rel);

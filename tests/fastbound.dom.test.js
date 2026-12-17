@@ -1,5 +1,5 @@
 ﻿// DOM test: runs the built FastBound content script against the saved 4473 page in reference/
-// (gitignored). Skips when the capture isn't present. npm test builds first.
+// (gitignored). Skips when the capture isn't present. pnpm test builds first.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -242,6 +242,11 @@ test("Q27 write-back asks on the page before replacing a different value", { ski
   assert.equal(ntn.value, "ABC123XYZ");
   assert.equal(asks().length, 0);
 
+  // The same NICS value arriving again (it is resent with later results) is not asked twice.
+  assert.deepEqual(plain((await write("YYY888YYY")).results), { q27b: "kept" });
+  assert.equal(asks().length, 0);
+  assert.equal(ntn.value, "ABC123XYZ");
+
   await write("ZZZ999ZZZ");
   click(asks()[0], "Replace with NICS value");
   assert.equal(ntn.value, "ZZZ999ZZZ");
@@ -264,4 +269,5 @@ test("Q27 write-back refuses a different 4473", { skip: !haveCapture }, async ()
     ntn: "ABC123XYZ",
   });
   assert.equal(res.ok, false);
+  assert.equal(res.code, "wrong-form"); // tells the service worker to look for the 4473 elsewhere
 });

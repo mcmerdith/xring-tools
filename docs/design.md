@@ -27,12 +27,12 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 
 - The source is TypeScript ES modules in `src/` (`shared/`, `content/`, `background/`,
   `popup/`, `options/`), plus `src/manifest.json` and the HTML/CSS.
-- `npm run build` (`tools/build.js`, esbuild) bundles each entry point into one classic script
+- `pnpm build` (`tools/build.js`, esbuild) bundles each entry point into one classic script
   and copies the static files into `build/`. **Load unpacked from `build/`**, and rebuild +
   reload the extension after every change. `build/` is not committed.
-- `npm run typecheck` (`tsc --noEmit`, strict), `npm run lint`, `npm test` (builds first: the
-  DOM and service-worker tests run the built bundles), `npm run check` (all three).
-- `npm run package` zips `build/` into `dist/` for the Web Store.
+- `pnpm typecheck` (`tsc --noEmit`, strict), `pnpm lint`, `pnpm test` (builds first: the
+  DOM and service-worker tests run the built bundles), `pnpm check` (all three).
+- `pnpm package` zips `build/` into `dist/` for the Web Store.
 - Message shapes and the Job/buyer types are in `src/shared/types.ts`.
 
 ## Flow
@@ -90,7 +90,9 @@ Several checks can be active at once (e.g. one is Researching while the next is 
 - **Expiry:** 60 minutes from the start (NICS can take a full 30 minutes to return a status),
   starting over when the search is submitted. One alarm, set for the earliest expiry; expired
   Jobs are also dropped whenever the Jobs are read.
-- A Job ends on: write-back done, its 4473 tab closed, cancel in the popup, or expiry.
+- A Job ends on: write-back done, cancel in the popup, expiry, or its 4473 tab closing
+  *before* the search is submitted (the check was abandoned). Once submitted, the Job survives
+  the 4473 tab closing: there is a result to write back (see "Finding the 4473").
 
 ## Data handling (memory only)
 
@@ -176,6 +178,21 @@ FastBound sends `NMN` as the middle-name text.
   can't be dismissed without answering; several questions stack in the one dialog. No
   `window.confirm()`: the 4473 tab is in the background when results arrive, and Chrome
   suppresses dialogs there.
+  "Keep" is remembered for that page, so the same NICS value arriving again reports `kept`
+  instead of asking twice.
+- **Every write carries everything known so far** (date, NTN, and the response once final),
+  not only what is new: the 4473 page may have been reloaded or reopened since the last write,
+  losing values that were never saved. Fields already holding the value report `unchanged`.
+  The date is fixed at the first write (`job.date`).
+- **Finding the 4473** (`writeTo4473` in the SW): try the tab it was last seen in; then any
+  other tab showing that form URL (`tabs.query`); if there is none (closed, or navigated
+  away: the content script answers `code: "wrong-form"` or not at all), reopen the form URL in
+  a background tab and wait up to ~15 s for it to load. The reopened tab is remembered and
+  never opened twice; if it isn't ready (FastBound sign-in), the NICS banner says so and has a
+  **Try again** button. The form URL was validated as a FastBound 4473 Edit URL, and as the
+  sender's own, when the Job started.
+- After a write the NICS banner has a **Go to the 4473** button (`TAB_FOCUS` → the SW
+  switches to that tab, only if it shows a 4473).
 - No autosave. The user clicks **Save**, which also runs the duplicate-NTN check.
 - Fallback source (not planned for v1): the "Manual Background Check" page
   (`/Form4473s/BackgroundNoFrames/<id>`) has a label/value table. It lacks the ID type/number,

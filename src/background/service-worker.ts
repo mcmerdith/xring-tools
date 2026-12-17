@@ -4,7 +4,8 @@
  * Owns the active Jobs (see `Job` in shared/types.ts): one per 4473, a few at a time.
  *
  * Buyer data lives ONLY in chrome.storage.session (RAM, cleared on browser restart). A job is
- * removed when it completes, its 4473 tab closes, the user cancels it, or it expires.
+ * removed when it completes, the user cancels it, it expires, or its 4473 tab closes before
+ * the search was submitted.
  *
  * Jobs and NICS tabs: a job starts out waiting. It is bound to a NICS tab when autofill starts
  * there (`claimJob`), and from then on only that tab may report for it. If the tab closes or
@@ -31,9 +32,11 @@ import type {
   NicsResultReply,
   PopupJobView,
   Q27Outcome,
+  Q27Results,
   Q27WriteMsg,
   Q27WriteReply,
   Reply,
+  TabFocusMsg,
   Warning,
 } from "../shared/types.ts";
 
@@ -342,41 +345,156 @@ async function onNicsResult(msg: NicsResultMsg, sender: Sender): Promise<NicsRes
   job.progress = { step: "result", state: decision.action, problems: 0, at: Date.now() };
   markSubmitted(job);
 
+  // Everything known so far is sent every time, not only what is new: the 4473 page may have
+  // been reloaded or reopened since the last write, losing values that were never saved. The
+  // 4473 reports fields that already hold the value as "unchanged".
   const write: Q27WriteMsg = { type: Msg.Q27_WRITE, formUrl: job.formUrl };
   if (decision.action === "writeAB" || decision.action === "final") {
-    if (!job.written.a) write.date = Buyer.formatDate4473(new Date());
-    if (job.ntn && !job.written.b) write.ntn = job.ntn;
+    job.date ??= Buyer.formatDate4473(new Date());
+    write.date = job.date;
+    if (job.ntn) write.ntn = job.ntn;
   }
-  if (decision.action === "final" && !job.written.c) write.response = decision.response;
+  if (decision.action === "final") write.response = decision.response;
 
   if (!write.date && !write.ntn && !write.response) {
     await saveJobs(jobs);
     return { ok: true, decision: decision.action, wrote: false };
   }
 
-  let res: Q27WriteReply | undefined;
-  try {
-    res = await chrome.tabs.sendMessage<Q27WriteMsg, Q27WriteReply>(job.sourceTabId, write);
-  } catch {
-    return { ok: false, error: "The 4473 tab is not available. Was it closed or navigated away?" };
+  const sent = await writeTo4473(job, write);
+  if ("ok" in sent) {
+    await saveJobs(jobs); // a reopened tab is remembered even if it wasn't ready
+    return sent;
   }
-  if (!res || !res.ok) return { ok: false, error: res?.error || "4473 did not respond." };
 
-  const r = res.results || {};
+  const r = sent.results;
   // "pending" counts as handled: the field already held a different value, and the 4473 tab
   // now shows the NICS value with Replace / Keep buttons. The choice is the user's from here.
-  const handled = (v: Q27Outcome | undefined): boolean => v === "written" || v === "unchanged" || v === "pending";
-  if (handled(r.q27a)) job.written.a = true;
-  if (handled(r.q27b)) job.written.b = true;
-  if (handled(r.q27c)) job.written.c = true;
+  const handled = (v: Q27Outcome | undefined): boolean => v !== undefined && v !== "missing";
+  job.written = { a: handled(r.q27a), b: handled(r.q27b), c: handled(r.q27c) };
 
+  const where = { formTabId: sent.tabId, reopened: sent.reopened };
   if (decision.action === "final" && job.written.c) {
     await saveJobs(jobs.filter((j) => j !== job));
     XRT.log("Job completed", job.id);
-    return { ok: true, decision: decision.action, wrote: true, done: true, results: r };
+    return { ok: true, decision: decision.action, wrote: true, done: true, results: r, ...where };
   }
   await saveJobs(jobs);
-  return { ok: true, decision: decision.action, wrote: true, done: false, results: r };
+  return { ok: true, decision: decision.action, wrote: true, done: false, results: r, ...where };
+}
+
+// ---------------------------------------------------------------------------
+// Reaching the 4473
+// ---------------------------------------------------------------------------
+
+/** A reopened 4473 is tried this often, for about 15 s while it loads (3 s on a later attempt). */
+const REOPEN_POLL_MS = 500;
+const REOPEN_TRIES = 30;
+const REOPEN_RETRIES = 6;
+
+const isFormUrl = (url: string | undefined): boolean => {
+  try {
+    const u = new URL(url || "");
+    return FASTBOUND_EDIT.test(u.origin + u.pathname);
+  } catch {
+    return false;
+  }
+};
+
+/** Ask one tab to write Q27. Null if it can't: closed, not a 4473 page, or a different 4473. */
+async function tryWrite(tabId: number, write: Q27WriteMsg): Promise<Q27WriteReply | null> {
+  try {
+    const res = await chrome.tabs.sendMessage<Q27WriteMsg, Q27WriteReply>(tabId, write);
+    return !res || (!res.ok && res.code === "wrong-form") ? null : res;
+  } catch {
+    return null;
+  }
+}
+
+/** Tabs showing this 4473 (we can see the URLs of FastBound tabs). */
+async function tabsShowing(formUrl: string): Promise<number[]> {
+  try {
+    const tabs = await chrome.tabs.query({ url: formUrl + "*" });
+    return tabs.map((t) => t.id).filter((id): id is number => id !== undefined);
+  } catch {
+    return [];
+  }
+}
+
+async function tabExists(tabId: number): Promise<boolean> {
+  try {
+    await chrome.tabs.get(tabId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+interface Written4473 {
+  tabId: number;
+  reopened: boolean;
+  results: Q27Results;
+}
+
+/**
+ * Write Q27 values into the job's 4473, wherever it is: the tab it was last seen in, any other
+ * tab showing it, or, if it was closed or navigated away, a new background tab opened for it.
+ * (`formUrl` was checked to be a FastBound 4473 Edit URL, and the sender's own, when the job
+ * started.) Updates `job.sourceTabId` to the tab that took the values.
+ */
+async function writeTo4473(job: Job, write: Q27WriteMsg): Promise<Written4473 | Failure> {
+  const answer = (tabId: number, res: Q27WriteReply, reopened: boolean): Written4473 | Failure => {
+    if (!res.ok) return { ok: false, error: res.error || "The 4473 did not respond." };
+    job.sourceTabId = tabId;
+    return { tabId, reopened, results: res.results || {} };
+  };
+
+  for (const tabId of new Set([job.sourceTabId, ...(await tabsShowing(job.formUrl))])) {
+    const res = await tryWrite(tabId, write);
+    if (res) return answer(tabId, res, false);
+  }
+
+  // Not open anywhere. Reopen it, but only once: if the tab we opened is still there and
+  // still not answering (FastBound wants a sign-in, say), opening more won't help.
+  let tabId = job.reopenedTabId;
+  let tries = REOPEN_RETRIES;
+  if (tabId === undefined || !(await tabExists(tabId))) {
+    try {
+      tabId = (await chrome.tabs.create({ url: job.formUrl, active: false })).id;
+    } catch {
+      tabId = undefined;
+    }
+    if (tabId === undefined) {
+      return { ok: false, error: "The 4473 tab was closed and could not be reopened. Open the 4473 again, then use Try again." };
+    }
+    job.reopenedTabId = tabId;
+    tries = REOPEN_TRIES;
+    XRT.log("Reopened the 4473 for job", job.id);
+  }
+  for (let n = 0; n < tries; n++) {
+    if (n) await new Promise((resolve) => setTimeout(resolve, REOPEN_POLL_MS));
+    const res = await tryWrite(tabId, write);
+    if (res) return answer(tabId, res, true);
+  }
+  return {
+    ok: false,
+    error:
+      "The 4473 tab was closed. It was reopened in a new tab, but that tab is not ready (FastBound may need you to sign in). Check it, then use Try again.",
+  };
+}
+
+/** A NICS tab's "Go to the 4473" button. Only ever switches to a tab showing a 4473. */
+async function focusFormTab(msg: TabFocusMsg, sender: Sender): Promise<Reply> {
+  if (!fromNics(sender) || typeof msg.tabId !== "number") return NOT_ALLOWED;
+  try {
+    const tab = await chrome.tabs.get(msg.tabId);
+    if (!isFormUrl(tab.url)) return { ok: false, error: "That tab no longer shows the 4473." };
+    await chrome.tabs.update(msg.tabId, { active: true });
+    await chrome.windows.update(tab.windowId, { focused: true });
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "The 4473 tab is closed." };
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -400,6 +518,8 @@ function handle(msg: Message, sender: Sender): Promise<Reply> | undefined {
       return onNicsResult(msg, sender);
     case Msg.NICS_PROGRESS:
       return onNicsProgress(msg, sender);
+    case Msg.TAB_FOCUS:
+      return focusFormTab(msg, sender);
     default:
       return undefined;
   }
@@ -413,6 +533,7 @@ const HANDLED = new Set<string>([
   Msg.JOB_ACTIVE,
   Msg.NICS_RESULT,
   Msg.NICS_PROGRESS,
+  Msg.TAB_FOCUS,
 ]);
 
 /**
@@ -442,8 +563,10 @@ chrome.runtime.onMessage.addListener((msg: unknown, sender, sendResponse) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   serialized(async () => {
     const jobs = await loadJobs();
-    // 4473 closed: its job has nowhere to write to. NICS tab closed: its job waits again.
-    const rest = jobs.filter((j) => j.sourceTabId !== tabId);
+    // 4473 closed before the search was submitted: the check is abandoned. After submission
+    // the job stays, and the 4473 is reopened when there is a result to write (writeTo4473).
+    // NICS tab closed: its job waits again.
+    const rest = jobs.filter((j) => j.sourceTabId !== tabId || j.submitted);
     let changed = rest.length !== jobs.length;
     for (const job of rest) {
       if (job.nicsTabId === tabId || job.openedTabId === tabId) {

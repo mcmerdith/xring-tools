@@ -1,4 +1,4 @@
-// ESLint (dev only). Run: npm run lint
+// ESLint (dev only). Run: pnpm lint
 import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";

@@ -1,7 +1,7 @@
 // DOM tests: run the NICS content script against saved NICS pages in reference/ (gitignored).
 // Pega itself doesn't run here, so autocomplete and server refreshes are not exercised;
 // these tests cover page detection, selectors, plain-field filling and order of operations.
-// Runs the built bundle (npm test builds first), which exposes XRT.NicsFill and XRT.Nics.
+// Runs the built bundle (pnpm test builds first), which exposes XRT.NicsFill and XRT.Nics.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -582,6 +582,41 @@ test("Result page reports NTN + final status to the service worker", { skip: !ha
   assert.equal(msg.status, "Proceed");
   assert.ok(msg.ntn);
   assert.equal(msg.jobId, "j1");
+});
+
+function bannerButton(window, label) {
+  const box = window.document.getElementById("xrt-banner-host")?.shadowRoot.querySelector(".box");
+  return box ? [...box.querySelectorAll("button")].find((b) => b.textContent === label) : undefined;
+}
+
+test("after a write-back the NICS page offers a button to the 4473 tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
+  const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+  sw.reply = { ...sw.reply, formTabId: 345, reopened: true };
+  const end = Date.now() + 3000;
+  while (!bannerButton(window, "Go to the 4473") && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+
+  assert.match(bannerText(window), /Q27 sent to the 4473 \(Proceed\)/);
+  assert.match(bannerText(window), /had been closed, so it was reopened in a new tab/);
+  bannerButton(window, "Go to the 4473").click();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(sent.filter((m) => m.type === "xrt/tab/focus"), [{ type: "xrt/tab/focus", tabId: 345 }]);
+});
+
+test("a failed write-back can be tried again from the NICS page", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
+  const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+  const good = sw.reply;
+  sw.reply = { ok: false, error: "The 4473 tab was closed. It was reopened in a new tab, but that tab is not ready." };
+  const results = () => sent.filter((m) => m.type === "xrt/nics/result").length;
+  const end = Date.now() + 3000;
+  while (!bannerButton(window, "Try again") && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
+  assert.match(bannerText(window), /Could not update the 4473.*not ready/);
+  assert.equal(results(), 1);
+
+  sw.reply = { ...good, formTabId: 345 };
+  bannerButton(window, "Try again").click();
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(results(), 2);
+  assert.match(bannerText(window), /Q27 sent to the 4473 \(Proceed\)/);
 });
 
 test("Result page with status New does not report", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {

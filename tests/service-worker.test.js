@@ -1,6 +1,6 @@
 // Service worker: job store, who may ask for what, binding jobs to NICS tabs, and the Q27
 // write-back decisions.
-// Runs the built service worker bundle in a vm context with a fake chrome API (npm test builds first).
+// Runs the built service worker bundle in a vm context with a fake chrome API (pnpm test builds first).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -32,6 +32,8 @@ function boot() {
     }),
     tabsCreated: [],
     tabUrl: {}, // tab id → URL, for tabs that are not on NICS; null = closed
+    formTabs: [], // ids of other tabs showing the 4473 (what tabs.query finds)
+    focused: [], // tabs brought into view
     alarms: {},
     badge: "",
     listeners: {},
@@ -57,9 +59,12 @@ function boot() {
         if (env.tabUrl[id] === null) throw new Error("No tab with id");
         return { id, url: env.tabUrl[id] ?? NICS_URL };
       },
+      query: async () => env.formTabs.map((id) => ({ id })),
+      update: async (id, o) => void (o.active && env.focused.push(id)),
       sendMessage: async (tabId, m) => {
+        if (env.tabUrl[tabId] === null) throw new Error("Could not establish connection");
         env.q27.push({ tabId, ...plain(m) });
-        return env.q27Reply(m);
+        return env.q27Reply(m, tabId);
       },
       onRemoved: on("tabRemoved"),
     },
@@ -68,13 +73,16 @@ function boot() {
       clear: async (name) => void delete env.alarms[name],
       onAlarm: on("alarm"),
     },
+    windows: { update: async () => {} },
     action: {
       setBadgeText: async ({ text }) => void (env.badge = text),
       setBadgeBackgroundColor: async () => {},
     },
   };
 
-  const ctx = vm.createContext({ chrome, console: { log() {}, warn() {} }, crypto: globalThis.crypto, setTimeout });
+  // Waits (polling a reopened 4473 tab) are cut short.
+  const quick = (fn, ms) => setTimeout(fn, Math.min(ms, 1));
+  const ctx = vm.createContext({ chrome, console: { log() {}, warn() {} }, crypto: globalThis.crypto, setTimeout: quick, URL });
   vm.runInContext(fs.readFileSync(path.join(ROOT, SW), "utf8"), ctx, { filename: SW });
 
   env.jobs = () => env.store.jobs || [];
@@ -396,13 +404,16 @@ test("Researching writes Q27.a + b once; the final status adds Q27.c and ends th
   assert.deepEqual(env.job(jobId).written, { a: true, b: true, c: false });
   assert.equal(env.job(jobId).submitted, true);
 
-  res = await env.result(jobId, "Researching"); // nothing new to write
-  assert.equal(res.wrote, false);
-  assert.equal(env.q27.length, 1);
+  assert.equal(res.formTabId, 100, "the NICS tab is told where the values went");
+  assert.equal(res.reopened, false);
 
+  // Later results repeat everything known (the 4473 page may have been reloaded since).
   res = await env.result(jobId, "Canceled");
   assert.equal(res.done, true);
-  assert.deepEqual({ date: env.q27[1].date, ntn: env.q27[1].ntn, response: env.q27[1].response }, { date: undefined, ntn: undefined, response: "Cancelled" });
+  assert.deepEqual(
+    { date: env.q27[1].date, ntn: env.q27[1].ntn, response: env.q27[1].response },
+    { date: env.q27[0].date, ntn: "ABC123XYZ", response: "Cancelled" }
+  );
   assert.equal(env.store.jobs, undefined);
   assert.equal(env.badge, "");
 });
@@ -473,18 +484,105 @@ test("a missing Q27.c keeps the job open and is reported, not called done", asyn
   assert.deepEqual(env.job(jobId).written, { a: true, b: true, c: false });
 });
 
-test("the 4473 tab being gone, or refusing, is an error and leaves the job as it was", async () => {
+test("the 4473 refusing the write is an error and leaves the job as it was", async () => {
   const env = boot();
   const { jobId } = await env.begin();
-  env.q27Reply = () => {
-    throw new Error("Could not establish connection");
-  };
-  assert.equal((await env.result(jobId, "Proceed")).ok, false);
-  env.q27Reply = () => ({ ok: false, error: "This tab is not the 4473 the background check came from." });
+  env.q27Reply = () => ({ ok: false, error: "Something went wrong on the 4473." });
   const res = await env.result(jobId, "Proceed");
   assert.equal(res.ok, false);
-  assert.match(res.error, /not the 4473/);
+  assert.match(res.error, /Something went wrong/);
   assert.deepEqual(env.job(jobId).written, { a: false, b: false, c: false });
+  assert.equal(env.tabsCreated.length, 1, "no 4473 tab is opened for that");
+});
+
+// --- Finding the 4473 again -------------------------------------------------------------------
+
+test("closing the 4473 ends a check that was not submitted, but not one that was", async () => {
+  const env = boot();
+  const a = await env.begin(0); // 4473 tab 100
+  const b = await env.begin(1); // 4473 tab 101
+  await env.result(b.jobId, "Researching", { firstName: "Test1" }, b.tabId);
+
+  await env.closeTab(100);
+  await env.closeTab(101);
+  assert.deepEqual(env.jobs().map((j) => j.id), [b.jobId]);
+  assert.equal((await env.fromNics({ type: "xrt/job/active", jobId: a.jobId }, a.tabId)).stale, true);
+});
+
+test("a result for a 4473 that was closed reopens it in the background and writes everything again", async () => {
+  const env = boot();
+  const { jobId } = await env.begin(); // 4473 tab 100, NICS tab 201
+  await env.result(jobId, "Researching");
+  await env.closeTab(100);
+
+  const res = await env.result(jobId, "Proceed");
+  assert.deepEqual(plain(env.tabsCreated[1]), { url: form().url, active: false });
+  assert.deepEqual({ ok: res.ok, done: res.done, formTabId: res.formTabId, reopened: res.reopened }, { ok: true, done: true, formTabId: 202, reopened: true });
+  // The reopened page has none of the unsaved values: all three are sent.
+  const last = env.q27.at(-1);
+  assert.deepEqual(
+    { tabId: last.tabId, date: last.date, ntn: last.ntn, response: last.response },
+    { tabId: 202, date: env.q27[0].date, ntn: "ABC123XYZ", response: "Proceed" }
+  );
+  assert.equal(env.store.jobs, undefined);
+});
+
+test("a reopened 4473 that never becomes ready is reported, and is not opened a second time", async () => {
+  const env = boot();
+  const { jobId } = await env.begin();
+  await env.result(jobId, "Researching");
+  await env.closeTab(100);
+  env.q27Reply = () => {
+    throw new Error("Could not establish connection"); // e.g. FastBound shows its sign-in page
+  };
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await env.result(jobId, "Proceed");
+    assert.equal(res.ok, false);
+    assert.ok(!res.stale);
+    assert.match(res.error, /reopened in a new tab, but that tab is not ready/);
+  }
+  assert.equal(env.tabsCreated.length, 2, "one NICS tab, one reopened 4473");
+  assert.equal(env.job(jobId).reopenedTabId, 202);
+  assert.deepEqual(env.job(jobId).written, { a: true, b: true, c: false });
+
+  // Once it answers (the user signed in), trying again works.
+  delete env.q27Reply;
+  env.q27Reply = (m) => ({ ok: true, results: { q27a: "written", q27b: "written", ...(m.response && { q27c: "written" }) } });
+  const res = await env.result(jobId, "Proceed");
+  assert.deepEqual({ done: res.done, formTabId: res.formTabId }, { done: true, formTabId: 202 });
+  assert.equal(env.tabsCreated.length, 2);
+});
+
+test("a 4473 the user moved to another tab is found there; a tab showing another 4473 is not written to", async () => {
+  const env = boot();
+  const { jobId } = await env.begin();
+  env.formTabs = [150];
+  // Tab 100 now shows a different 4473: its content script refuses.
+  env.q27Reply = (m, tabId) =>
+    tabId === 100 ? { ok: false, code: "wrong-form", error: "This tab is not the 4473 the background check came from." } : { ok: true, results: { q27a: "written", q27b: "written" } };
+
+  const res = await env.result(jobId, "Researching");
+  assert.deepEqual({ ok: res.ok, formTabId: res.formTabId, reopened: res.reopened }, { ok: true, formTabId: 150, reopened: false });
+  assert.equal(env.job(jobId).sourceTabId, 150);
+  assert.equal(env.tabsCreated.length, 1, "nothing reopened");
+  assert.equal((await env.list())[0].sourceTabId, 150);
+});
+
+test("'Go to the 4473' only switches to a tab showing a 4473, and only for a NICS tab", async () => {
+  const env = boot();
+  env.tabUrl[100] = form().url + "?x=1";
+  env.tabUrl[300] = "https://cloud.fastbound.com/100200/Items";
+
+  assert.equal((await env.fromNics({ type: "xrt/tab/focus", tabId: 100 })).ok, true);
+  assert.deepEqual(env.focused, [100]);
+  assert.equal((await env.fromNics({ type: "xrt/tab/focus", tabId: 300 })).ok, false); // not a 4473
+  assert.equal((await env.fromNics({ type: "xrt/tab/focus", tabId: 201 })).ok, false); // a NICS tab
+  assert.equal((await env.fromNics({ type: "xrt/tab/focus", tabId: "100" })).ok, false);
+  env.tabUrl[100] = null;
+  assert.equal((await env.fromNics({ type: "xrt/tab/focus", tabId: 100 })).ok, false); // closed
+  assert.equal((await env.send({ type: "xrt/tab/focus", tabId: 100 }, form().tab)).ok, false); // not from NICS
+  assert.deepEqual(env.focused, [100]);
 });
 
 test("a cancel that arrives while a Q27 write is in flight is not undone by it", async () => {

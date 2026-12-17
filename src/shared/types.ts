@@ -99,9 +99,16 @@ export interface Job {
   createdAt: number;
   /** Restarts when the search is submitted. */
   expiresAt: number;
-  /** The 4473 tab the check came from, and its form URL (origin + path). */
+  /**
+   * The tab showing the 4473 (the one the check came from, or wherever the 4473 was last
+   * found or reopened for the write-back), and the 4473's form URL (origin + path).
+   */
   sourceTabId: number;
   formUrl: string;
+  /** A tab the extension opened to bring a closed 4473 back; not opened twice. */
+  reopenedTabId?: number;
+  /** Q27.a: the date the first result was written back (kept, so later writes repeat it). */
+  date?: string;
   buyer: BuyerRecord;
   warnings: Warning[];
   /** The tab "NICS Web" opened for this check: it takes this job without asking. */
@@ -150,8 +157,11 @@ export interface PopupJobView {
   status: string;
 }
 
-/** What the 4473 did with one Q27 field. "pending": it held another value; the user is choosing. */
-export type Q27Outcome = "written" | "unchanged" | "pending" | "missing";
+/**
+ * What the 4473 did with one Q27 field. "pending": it held another value; the user is
+ * choosing. "kept": the user already chose to keep their value over this one.
+ */
+export type Q27Outcome = "written" | "unchanged" | "pending" | "kept" | "missing";
 
 export interface Q27Results {
   q27a?: Q27Outcome;
@@ -214,6 +224,11 @@ export interface Q27WriteMsg {
   ntn?: string;
   response?: string;
 }
+/** NICS tab → SW: bring the 4473 tab a result was written to into view. */
+export interface TabFocusMsg {
+  type: "xrt/tab/focus";
+  tabId: number;
+}
 
 export type Message =
   | JobStartMsg
@@ -223,7 +238,8 @@ export type Message =
   | JobActiveMsg
   | NicsProgressMsg
   | NicsResultMsg
-  | Q27WriteMsg;
+  | Q27WriteMsg
+  | TabFocusMsg;
 
 /** Every reply is one of these: failure carries a user-facing reason. */
 export interface Failure {
@@ -234,9 +250,9 @@ export interface Failure {
   /**
    * Why a job could not be started. "in-progress": this 4473 has a check that isn't submitted
    * yet (ask the user, then send `restart`). "submitted": it has one that is. "limit": too many
-   * active checks.
+   * active checks. "wrong-form": (from a 4473 tab) this tab shows a different 4473.
    */
-  code?: "in-progress" | "submitted" | "limit";
+  code?: "in-progress" | "submitted" | "limit" | "wrong-form";
 }
 export type Reply<T extends object = object> = ({ ok: true } & T) | Failure;
 
@@ -244,5 +260,13 @@ export type JobStartReply = Reply<{ jobId: string }>;
 export type JobListReply = Reply<{ jobs: PopupJobView[] }>;
 /** `choices`: several jobs are waiting and the user has to pick one (then `job` is null). */
 export type JobClaimReply = Reply<{ job: NicsJobView | null; choices?: JobChoice[] }>;
-export type NicsResultReply = Reply<{ decision: string; wrote: boolean; done?: boolean; results?: Q27Results }>;
+export type NicsResultReply = Reply<{
+  decision: string;
+  wrote: boolean;
+  done?: boolean;
+  results?: Q27Results;
+  /** The 4473 tab that was written to, and whether it had to be reopened first. */
+  formTabId?: number;
+  reopened?: boolean;
+}>;
 export type Q27WriteReply = Reply<{ results: Q27Results }>;

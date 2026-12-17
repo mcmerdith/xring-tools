@@ -1,5 +1,5 @@
 // nics-sametab: NICS "create work in new tab" opens in the same tab unless Ctrl/Shift/Cmd is held.
-// Runs the built bundle (npm test builds first).
+// Runs the built bundle (pnpm test builds first).
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";

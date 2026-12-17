@@ -60,6 +60,11 @@ function bannerHost(): ShadowRoot {
       .title { font-weight: 600; margin-bottom: 4px; }
       ul { margin: 6px 0 0; padding-left: 18px; }
       li { margin: 2px 0; }
+      .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .action { font: inherit; font-weight: 600; color: #fff; background: rgba(255,255,255,.16);
+                border: 1px solid rgba(255,255,255,.55); border-radius: 4px; padding: 3px 10px;
+                cursor: pointer; }
+      .action:hover { background: rgba(255,255,255,.28); }
       .close { position: absolute; top: 6px; right: 6px; background: none; border: 0;
                color: #fff; font-size: 16px; cursor: pointer; line-height: 1; }
     `
@@ -71,12 +76,14 @@ export interface BannerOptions {
   level?: Level;
   title: string;
   lines?: string[];
+  /** Buttons under the text. Clicking one does not close the banner. */
+  actions?: { label: string; onClick: () => void }[];
   /** Hide after this long; 0 (default) keeps it until dismissed or replaced. */
   timeoutMs?: number;
 }
 
 /** Show (or replace) the banner. */
-export function banner({ level = "info", title, lines = [], timeoutMs = 0 }: BannerOptions): void {
+export function banner({ level = "info", title, lines = [], actions = [], timeoutMs = 0 }: BannerOptions): void {
   const shadow = bannerHost();
   shadow.querySelector(".box")?.remove();
   clearTimeout(hideTimer);
@@ -96,6 +103,19 @@ export function banner({ level = "info", title, lines = [], timeoutMs = 0 }: Ban
       ul.appendChild(li);
     }
     box.appendChild(ul);
+  }
+
+  if (actions.length) {
+    const row = div("actions");
+    for (const action of actions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "action";
+      button.textContent = action.label;
+      button.addEventListener("click", action.onClick);
+      row.appendChild(button);
+    }
+    box.appendChild(row);
   }
 
   const close = document.createElement("button");

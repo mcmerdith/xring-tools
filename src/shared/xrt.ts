@@ -20,6 +20,8 @@ export const Msg = {
   NICS_RESULT: "xrt/nics/result",
   /** SW → fastbound.ts: write Q27 values into the 4473. */
   Q27_WRITE: "xrt/q27/write",
+  /** nics.ts → SW: switch to the 4473 tab a result was written to. */
+  TAB_FOCUS: "xrt/tab/focus",
 } as const;
 
 /** Contract with the FastBound 4473 page (see docs/fastbound-handshake.md). */

@@ -642,7 +642,12 @@ async function handleResult(job: TabJob): Promise<void> {
       return;
     }
     state.lastResultKey = ""; // allow retry on the next change
-    UI.banner({ level: "error", title: "Could not update the 4473.", lines: [reply?.error || "Unknown error."] });
+    UI.banner({
+      level: "error",
+      title: "Could not update the 4473.",
+      lines: [reply?.error || "Unknown error."],
+      actions: [{ label: "Try again", onClick: schedule }],
+    });
     return;
   }
 
@@ -655,14 +660,22 @@ async function handleResult(job: TabJob): Promise<void> {
     // The 4473 already held a different value: the user chooses on the 4473 tab.
     ...fields("pending").map((q) => `${q} already had a different value. Go to the 4473 tab to choose which to keep.`),
     ...ntnNote,
+    ...(reply.reopened ? ["The 4473 tab had been closed, so it was reopened in a new tab."] : []),
   ];
   const attention = fields("missing").length + fields("pending").length > 0;
+  // A way to the tab the values were written in (it is usually in the background).
+  const formTabId = reply.formTabId;
+  const actions =
+    formTabId === undefined
+      ? []
+      : [{ label: "Go to the 4473", onClick: () => void send({ type: Msg.TAB_FOCUS, tabId: formTabId }).catch(() => {}) }];
 
   if (decision.action === "writeAB") {
     UI.banner({
       level: attention ? "warning" : "info",
       title: "Q27.a and Q27.b sent to the 4473. Waiting for a final status (Retrieve Status).",
       lines: notes,
+      actions,
     });
     return;
   }
@@ -674,6 +687,7 @@ async function handleResult(job: TabJob): Promise<void> {
       ? `Q27 sent to the 4473 (${decision.response}). Review and click Save there.`
       : `NICS says ${decision.response}, but the 4473 could not be fully updated. Finish Q27 there manually.`,
     lines: notes,
+    actions,
   });
   if (reply.done) {
     // Forget the buyer. (A Delayed status only shows after its address modal was submitted,
