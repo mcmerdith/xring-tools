@@ -13,8 +13,9 @@
  *   - the version hasn't been packaged before (the Web Store needs a higher version for
  *     every upload). Use --force to overwrite an existing zip of the same version.
  *
- * Usage: pnpm package          (builds and runs the tests first)
+ * Usage: pnpm run package      (builds and runs the checks first)
  *        node tools/package.js [--force]     (expects an up-to-date build/)
+ *        node tools/package.js --build <dir> --out <dir>     (other folders; used by the tests)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -22,8 +23,14 @@ import zlib from "node:zlib";
 import { execFileSync } from "node:child_process";
 
 const ROOT = path.join(import.meta.dirname, "..");
-const BUILD = path.join(ROOT, "build");
-const DIST = path.join(ROOT, "dist");
+/** The value after `--name` on the command line, if given. */
+function option(name) {
+  const i = process.argv.indexOf(`--${name}`);
+  return i >= 0 ? process.argv[i + 1] : undefined;
+}
+
+const BUILD = path.resolve(option("build") || path.join(ROOT, "build"));
+const DIST = path.resolve(option("out") || path.join(ROOT, "dist"));
 const force = process.argv.includes("--force");
 
 function fail(msg) {
@@ -33,7 +40,7 @@ function fail(msg) {
 
 /** All files under build/, as forward-slash paths relative to it. */
 function collect() {
-  if (!fs.existsSync(path.join(BUILD, "manifest.json"))) fail("build/ is missing or incomplete. Run: pnpm build");
+  if (!fs.existsSync(path.join(BUILD, "manifest.json"))) fail(`${path.relative(ROOT, BUILD) || BUILD} is missing or incomplete. Run: pnpm build`);
   const out = [];
   const walk = (rel) => {
     const abs = path.join(BUILD, rel);

@@ -1,6 +1,7 @@
 # X-Ring Tools — Design
 
-Status: implemented; this describes the code as it is. Sources: `reference/` captures (gitignored), `docs/fastbound-handshake.md`.
+Status: implemented; this describes the code as it is. Sources: `reference/` captures
+(gitignored), `fastbound-handshake.md`. Setup and commands: `../README.md`.
 
 ## Goals
 
@@ -8,8 +9,10 @@ Status: implemented; this describes the code as it is. Sources: `reference/` cap
 2. When a NICS step loads, auto-fill it correctly. This fixes FastBound's event emulation,
    order-of-operations, conditional fields, MNU rows and country codes.
 3. On the NICS result page, copy the results back to the 4473:
-   **Q27.a** = today (`MM/DD/YYYY`), **Q27.b** = NTN, **Q27.c** = response.
-4. **Buyer data never persists.** It lives in memory only and is cleared when the job ends.
+   **Q27.a** = the date of the first write-back (`MM/DD/YYYY`), **Q27.b** = NTN,
+   **Q27.c** = response.
+4. **Buyer data never persists.** It lives in memory only and is cleared when the Job ends.
+5. Several checks can run side by side, each tied to its own 4473 and NICS tab.
 
 Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 
@@ -32,8 +35,27 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
   reload the extension after every change. `build/` is not committed.
 - `pnpm typecheck` (`tsc --noEmit`, strict), `pnpm lint`, `pnpm test` (builds first: the
   DOM and service-worker tests run the built bundles), `pnpm check` (all three).
-- `pnpm package` zips `build/` into `dist/` for the Web Store.
+- `pnpm run package` runs the checks, then zips `build/` into `dist/` for the Web Store
+  (`tools/package.js`; it refuses a build with broken references, TypeScript sources or
+  scripts that don't parse, and won't overwrite an existing version's zip without `--force`).
 - Message shapes and the Job/buyer types are in `src/shared/types.ts`.
+
+### Tests (`tests/`, `node --test`)
+
+| File | Covers | How |
+|---|---|---|
+| `buyer`, `nics-status`, `settings`, `country-codes` | payload → buyer record, status → Q27 decision, flags, FBI codes | import the `.ts` modules directly |
+| `service-worker` | Jobs: who may ask for what, binding, restart/reject, cap, expiry, write-back, finding the 4473 | built bundle in a `vm` context with a fake `chrome` |
+| `nics.dom` | page detection, filling each step, auto-continue, chooser, result reporting, banner buttons | built bundle in jsdom against the captured NICS pages |
+| `fastbound.dom` | handshake, payload hand-off, restart prompt, Q27 write-back and Replace/Keep | built bundle in jsdom against the captured 4473 |
+| `nics-sametab` | `window.open` wrapper | built bundle in jsdom |
+| `popup.dom` | popup job list, buttons, cancel, settings; options page | built pages in jsdom |
+| `ui.dom` | banner, modal questions, Dev Mode strip, title pinning | imports `ui.ts` against a jsdom document |
+| `package` | what the zip contains and what stops it being built | runs the tool on made-up build folders |
+
+The NICS and 4473 DOM tests need the captures in `reference/` (gitignored: they may hold
+PII) and skip themselves without them. Pega itself doesn't run in jsdom, so server refreshes
+and the autocomplete popup are simulated or not exercised; those need a live check.
 
 ## Flow
 
@@ -54,7 +76,8 @@ NICS tab  (www.cjis.gov/nics/...!ECheckPortal_TabThread_<n>)
    ├─ step: confirm with the SW that the Job is still this tab's, then fill in stacked
    │        bursts, wait for Pega idle, verify, show a banner (user clicks Continue / Finish)
    └─ result: read NTN + status → SW (with the Job id); fill the Delayed address modal
-service worker → 4473 tab: fill Q27.a/b/c, highlight. User clicks Save. Job removed.
+service worker → 4473 tab (found again, or reopened, if it moved or closed):
+   fill Q27.a/b/c, highlight. User clicks Save. Job removed on a final status.
 ```
 
 ## Jobs
@@ -116,26 +139,31 @@ Several checks can be active at once (e.g. one is Researching while the next is 
 Don't replay FastBound's selectors. Extract values from the payload by field suffix into our
 own record, then fill using our own per-step field definitions.
 
+`BuyerRecord` in `src/shared/types.ts`, built by `Buyer.normalize` (`src/shared/buyer.ts`).
+The payload is validated first (`Buyer.validatePayload`); malformed pages are skipped.
+
 | Record field | Source |
 |---|---|
-| last, first, middle, suffix | payload `LAST_NAME`, `FIRST_NAME`, `MIDDLE_NAME`, `pCADENCE_CODE` |
-| middleInitialOnly | payload `$pIOChecked` |
-| noMiddleName | middle name text `NMN`, or payload `$pNMNChecked`. A blank middle name is **not** NMN: it is flagged for manual entry |
-| warnings | `{level, text}`: `manual` (the user must enter or check something; stops auto-continue) or `info` (already corrected, e.g. special characters removed). No PII |
-| stateOfResidence | payload `STATE_CODE` (USPS code, e.g. `DE`) |
-| placeOfBirth | payload `POB_CODE` (country **name**, e.g. "BOLIVIA") → needs a code |
-| heightFtIn, weight | `pHeightString` (`604`), `pWeightString` (number → string) |
-| sex, dob | `GENDER_CODE`; `DOB` `yyyymmdd` → `M/d/yyyy` |
-| ssn, upin | `SSN` (digits only; anything but 9 digits is dropped and flagged), `UPIN` |
-| hispanic | `isHispanicOrLatino` radio value |
-| races | `Race$l{n}` indexes (see table) |
-| citizenship | `CITIZEN_STATUS_CODE` `C` / `F` |
-| citizenshipCountry | `CITIZEN_COUNTRY_CODE` (country **name**, e.g. "ALBANIA") → needs a code |
-| visaException | `EXC_CODE` `Y` / `N` / `X` |
-| idType, idNumber | payload `MNU_TYPE_CODE`, `MNU` = **Q26.a ID** (e.g. `DL`, `123456`) |
-| arn, arnType | **4473 DOM Q20** (not in payload). Type inferred from format (below) |
-| residence | **4473 DOM Q10** (street, city, city-limits Y/N, state, ZIP, county). Needed for the Delayed modal |
-| purposes | `pTransPurpose$l{n}` indexes |
+| `lastName`, `firstName`, `suffix` | payload `LAST_NAME`, `FIRST_NAME`, `pCADENCE_CODE` |
+| `middle` `{mode, value}` | payload `MIDDLE_NAME` + `$pIOChecked` / `$pNMNChecked`; mode `full`, `io`, `nmn` or `missing` (rules below) |
+| `stateOfResidence` | payload `STATE_CODE` (USPS code, e.g. `DE`) |
+| `placeOfBirth` | payload `POB_CODE`: a 2-letter state code, or a country **name** (e.g. "BOLIVIA") resolved to a code at fill time |
+| `height`, `weight` | `pHeightString` (`604`), `pWeightString` (number → string) |
+| `sex`, `dob` | `GENDER_CODE`; `DOB` `yyyymmdd` → `{year, month, day}`, filled as `M/d/yyyy` |
+| `ssn`, `upin` | `SSN` (digits only; anything but 9 digits is dropped and flagged), `UPIN` |
+| `hispanic` | `isHispanicOrLatino` radio value |
+| `races` | `Race$l{n}` indexes (see Step 2) |
+| `citizenship` | `CITIZEN_STATUS_CODE` `C` / `F` |
+| `citizenshipCountry` | `CITIZEN_COUNTRY_CODE` (country **name**, e.g. "ALBANIA"), resolved to a code at fill time |
+| `visaException` | `EXC_CODE` `Y` / `N` / `X` |
+| `id` `{type, number, sanitized}` | payload `MNU_TYPE_CODE`, `MNU` = **Q26.a ID** (e.g. `DL`, `123456`) |
+| `arn` `{type, number, sanitized}` | **4473 DOM Q20** (not in the payload). Type inferred from the format (below) |
+| `residence` | **4473 DOM Q10** (street, city, city limits, state, ZIP, county). Needed for the Delayed modal |
+| `purposes` | `pTransPurpose$l{n}` indexes |
+
+Alongside the record come **warnings** `{level, text}`: `manual` (the user must enter or
+check something; stops auto-continue) or `info` (already corrected, e.g. special characters
+removed). They name fields, never buyer values.
 
 **MNU sanitizing (every MNU row: ARN *and* all ID types: DL, passport, state ID, military, …):**
 NICS rejects special characters. Uppercase, then strip everything that isn't `A-Z0-9` (hyphens,
@@ -162,9 +190,9 @@ FastBound sends `NMN` as the middle-name text.
   `manifest.version`. Only `#sellerExtensionData` is used.
 - **Q20 ARN:** a disabled input with no id. Find the `#sectionB-body` column whose leading
   text starts with `20.`, then read its `input.form-control`.
-- **Q10 residence:** disabled inputs with no ids, under `#sectionB-body` (street, city,
-  city-limits radio, ZIP, county; state is in the payload). Scrape by question/label text the
-  same way as Q20. Exact markup still TBD.
+- **Q10 residence:** disabled inputs with no ids, under `#sectionB-body`. Find the
+  `.form-group` whose heading starts with `10.`, then read each column by its label text
+  (number and street, city, state, ZIP, county; city limits from the checked radio's label).
 - **Write-back** (`form#sellerForm`):
 
 | Q | Element | How |
@@ -257,12 +285,15 @@ doesn't stick, fall back to the autocomplete popup.
 | Checkbox / radio | if the state differs: `el.click()` → wait idle |
 | AutoCompleteAG (State, POB, Country) | focus → type the name → `keyup`/`input` → wait for results rows `tr[data-gargs]` → click the row whose description matches → wait idle → verify the stored code |
 
-**Country codes:** the NICS autocomplete rows contain both the code and the description
-(`data-gargs=["AA"]`, cells `AA` / `Albania`). Plan A: type the country name and pick the row
-whose description matches (case- and space-insensitive). No table to maintain. Plan B: a bundled
-static name→code table built from `reference/nics-country-codes-01.pdf` (the FBI country code
-reference the user supplied). Used to check the selected code, and as a fallback when no popup row
-matches exactly (e.g. FastBound's spelling differs from NICS's description). The test record shows POB stored as `BOLIVIA` (a name), which is the same bug.
+The autocomplete sequence is the fallback for places only (see "Places are written directly as
+codes" above); its rows carry both the code and the description (`data-gargs=["AA"]`, cells
+`AA` / `Albania`), and the row is matched on the description, ignoring case and spacing.
+
+**Country codes:** `src/shared/country-codes.ts` is a name→code table generated by
+`tools/build-country-codes.js` from the FBI country code reference
+(`reference/nics-country-codes-01.pdf`). FastBound's own extension typed the country *name*
+into the code field (its test record shows POB stored as `BOLIVIA`), which is the bug this
+replaces.
 
 ### Step 1 — Subject Data
 
@@ -345,8 +376,9 @@ Use the same middle-name order as step 1. The final button is labelled **Finish*
 - Sanity check: the result page's First and Last Name must both be readable and match the Job
   before anything is written back.
 - The SW returns what the 4473 did with each field (`written` / `unchanged` / `pending` /
-  `missing`), and the NICS banner is built from that: it never says "done" for a field the
-  4473 could not take.
+  `kept` / `missing`) and which tab it wrote to, and the NICS banner is built from that: it
+  never says "done" for a field the 4473 could not take, and it has a **Go to the 4473**
+  button (or **Try again** after a failed write).
 - NTN validation is soft: typically 9 alphanumeric characters (no published format).
   Warn if it doesn't match `^[A-Z0-9]{9}$`, but never block.
 
@@ -355,12 +387,16 @@ Use the same middle-name order as step 1. The final button is labelled **Finish*
 | Observed status | Action |
 |---|---|
 | New | wait (the user hasn't retrieved a status yet) |
-| Researching | write **Q27.a** (today) + **Q27.b** (NTN); keep observing |
-| Proceed / Denied / Canceled | write Q27.a + b if not already written, then **Q27.c**; end Job |
+| Researching | write **Q27.a** (date) + **Q27.b** (NTN); keep observing |
+| Proceed / Denied / Canceled | write Q27.a + b + **Q27.c**; end Job |
 | Delayed | write Q27.a + b + **Q27.c = Delayed**; end Job (the modal below was already submitted) |
 | Submitted to State | same as Researching (shouldn't occur; Delaware isn't a POC state) |
 | Open | do nothing. Only appears after 3 days on the separate "Check NTN Status" page; Delaware Brady rules apply |
 | Expired | warn; no write |
+
+Every write repeats all the values known so far (see "4473 page"), so a/b are sent again with
+c. The Job ends only when Q27.c was dealt with: written, already there, or left to the user's
+Replace/Keep choice. If the field is missing, the Job stays and the banner says so.
 
 **Delayed modal:** the status never jumps straight to Delayed. The result page shows New (or
 Researching); when the user clicks Retrieve Status on a check that is going to be delayed, NICS
@@ -379,7 +415,8 @@ those too on a final status.
 - **Tab titles** (`UI.pinTitle`, re-applied whenever the page rewrites `<title>`):
   - 4473: `<name> - 4473`, using the text of the contact link
     `a[href*='/Contacts/Edit/'][href*='form4473Id=']`, or the payload name if that link is missing.
-  - NICS E-Check: `<name> - E-Check` (`Buyer.displayName`) on step and result pages of the active job.
+  - NICS E-Check: `<name> - E-Check` (`Buyer.displayName`) on the step and result pages of the
+    tab's Job. It is how you can tell which buyer a NICS tab is bound to.
 - **Same-tab NICS actions** (`content/nics-sametab.ts`, MAIN world, `document_start`):
   - NICS's menu actions call `pega.desktop.infinity.nicsCreateWorkInNewTab`, which does
     `window.open(<url>&actionName=nicsCreateWork...)`. These are Submit a Search, Check NTN
@@ -415,7 +452,7 @@ settings are on a separate options page (below).
     idle and click the button whose text is exactly "Continue". Continue and Finish share
     the same Pega action, so the match is by text. Never on Verify. If NICS stays on the same
     step (a validation error), the banner says so. Informational notes ("special characters
-    removed", see `Buyer.isInfoWarning`) don't block it.
+    removed": warnings with level `info`) don't block it.
   - `nicsSameTab` (default on): see "Tabs".
 - **Options page** (`src/options/`, `options_ui` opened in a tab): flags with `page: "options"`,
   deliberately kept out of the popup. Reach it by right-clicking the toolbar icon → Options, or
@@ -433,11 +470,22 @@ settings are on a separate options page (below).
 - Content scripts: `fastbound.js` on `.../Form4473s/R4/Edit/*`; `nics.js` on `www.cjis.gov/nics/*` (top frame);
   `nics-sametab.js` in the MAIN world at `document_start`.
 - Permissions: `storage`, `alarms`. Hosts: `cloud.fastbound.com`, `www.cjis.gov/nics`.
+- No `tabs` permission. Opening, switching to and messaging tabs needs none, and the host
+  permissions are enough to see the URLs of FastBound and NICS tabs, which is all that
+  `tabs.get` / `tabs.query` are used for (is this tab still on NICS; which tab shows this
+  4473).
 
 ## Open questions
 
-1. **Delayed modal**: can't be produced on demand. Build it defensively (find the address
-   fields by label inside the modal, fill only when confident, otherwise show the Q10 values
-   for copy/paste), and refine it on the first real Delayed result.
-2. Q10 markup on the 4473 page: still to be confirmed against the capture.
-3. "Check NTN Status" page: out of scope for v1.
+1. **Delayed modal**: can't be produced on demand, and its real markup has never been
+   captured. It is built defensively (find the address fields by label inside the modal, fill
+   only when a field is identified unambiguously, otherwise show the Q10 values for
+   copy/paste) and tested against made-up markup. Capture the page on the first real Delayed
+   result and refine it.
+2. **Not yet confirmed on a live check:** several Jobs at once (chooser, restart and
+   "already submitted" prompts, popup list), the Replace/Keep modal with a real result, and
+   reopening a closed 4473 for the write-back (in particular how long FastBound takes to load,
+   and whether a sign-in page gets in the way).
+3. Whether a new search can start in a NICS tab without a page load. Either way is handled (a
+   Job is asked for whenever a new search form shows), but it has not been watched live.
+4. "Check NTN Status" page: out of scope for v1.
