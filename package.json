@@ -1,0 +1,13 @@
+{
+  "name": "xring-tools",
+  "version": "0.1.0",
+  "private": true,
+  "description": "X-Ring Tools Chrome extension (dev tooling only; the extension itself has no build step).",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\"",
+    "package": "npm test && node tools/package.js"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0"
+  }
+}

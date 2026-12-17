@@ -1,0 +1,130 @@
+:root {
+  --fg: #1f2937;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --accent: #2563eb;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --bad: #dc2626;
+  font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--fg);
+}
+
+body {
+  width: 320px;
+  margin: 0;
+  padding: 12px 14px;
+}
+
+header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+h1 {
+  font-size: 15px;
+  margin: 0;
+}
+
+h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin: 0 0 6px;
+}
+
+section {
+  border-top: 1px solid var(--line);
+  padding: 10px 0;
+}
+
+p {
+  margin: 0 0 4px;
+}
+
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.mono { font-family: Consolas, ui-monospace, monospace; }
+
+.row {
+  display: flex;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.label {
+  flex: 0 0 64px;
+  color: var(--muted);
+}
+
+.value {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.state-ok { color: var(--ok); }
+.state-warn { color: var(--warn); }
+.state-bad { color: var(--bad); }
+
+.q {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 4px;
+  margin-right: 2px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.q.done {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: #fff;
+}
+
+.warnings {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-left: 3px solid var(--warn);
+  background: #fffbeb;
+  font-size: 12px;
+}
+
+.warnings div + div { margin-top: 2px; }
+
+.buttons {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+button {
+  font: inherit;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #f9fafb;
+  cursor: pointer;
+}
+
+button:hover { background: #f3f4f6; }
+button:disabled { opacity: 0.5; cursor: default; }
+button.danger { margin-left: auto; color: var(--bad); }
+button.danger.armed { background: var(--bad); border-color: var(--bad); color: #fff; }
+
+.flag {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.flag input { margin: 2px 0 0; grid-row: span 2; }
+.flag .name { font-weight: 600; }
+.flag .help { color: var(--muted); font-size: 12px; }

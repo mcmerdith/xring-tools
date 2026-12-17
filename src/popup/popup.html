@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>X-Ring Tools</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>X-Ring Tools</h1>
+      <span id="version" class="muted"></span>
+    </header>
+
+    <section id="status" aria-live="polite">
+      <div id="idle" hidden>
+        <p class="muted">No background check in progress.</p>
+        <p class="muted small">Start one from a FastBound 4473 with the NICS background check button.</p>
+      </div>
+
+      <div id="active" hidden>
+        <div class="row">
+          <span class="label">Buyer</span>
+          <span id="buyer" class="value"></span>
+        </div>
+        <div class="row">
+          <span class="label">NICS</span>
+          <span id="step" class="value"></span>
+        </div>
+        <div class="row" id="ntn-row" hidden>
+          <span class="label">NTN</span>
+          <span id="ntn" class="value mono"></span>
+        </div>
+        <div class="row">
+          <span class="label">4473 Q27</span>
+          <span class="value">
+            <span class="q" id="q27a">a</span>
+            <span class="q" id="q27b">b</span>
+            <span class="q" id="q27c">c</span>
+          </span>
+        </div>
+        <div class="row">
+          <span class="label">Expires</span>
+          <span id="expires" class="value muted"></span>
+        </div>
+        <div id="warnings" class="warnings" hidden></div>
+        <div class="buttons">
+          <button id="go-nics" type="button">NICS tab</button>
+          <button id="go-4473" type="button">4473 tab</button>
+          <button id="cancel" type="button" class="danger">Cancel check</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="settings">
+      <h2>Settings</h2>
+      <div id="flags"></div>
+    </section>
+
+    <script src="../shared/xrt.js"></script>
+    <script src="../shared/buyer.js"></script>
+    <script src="../shared/settings.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

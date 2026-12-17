@@ -1,0 +1,8 @@
+# Third-party code and captured pages (may contain PII) - reference only, never commit
+reference/
+
+# Dev tooling
+node_modules/
+
+# Build output (Web Store uploads)
+dist/
