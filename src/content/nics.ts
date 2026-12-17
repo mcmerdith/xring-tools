@@ -19,12 +19,14 @@ import { send, errorText } from "../shared/messaging.ts";
 import * as F from "./nics-fill.ts";
 import type {
   BuyerRecord,
-  JobGetReply,
+  JobChoice,
+  JobClaimReply,
   MiddleName,
   Mnu,
   NicsJobView,
   NicsResultReply,
   Q27Outcome,
+  Reply,
   Residence,
   Warning,
 } from "../shared/types.ts";
@@ -40,7 +42,10 @@ const STEP_BY_REF: Record<string, Step> = {
   VerifySearchInformationSFWrapper: "verify",
 };
 
-/** This page's copy of the job. Re-checked against the SW before each step, dropped when done. */
+/**
+ * This tab's copy of the job it is working on. Taken from the SW when a search form (or this
+ * job's result page) shows, re-checked before each step, dropped when done.
+ */
 interface TabJob {
   id: string;
   warnings: Warning[];
@@ -54,11 +59,14 @@ interface TabJob {
 
 const state = {
   job: null as TabJob | null,
-  filled: new Set<Step>(), // steps already auto-filled on this page load
+  filled: new Set<Step>(), // steps already auto-filled for this job
   busy: false,
+  /** Something changed on the page while busy: look again afterwards. */
+  dirty: false,
+  /** The kind of page the SW was last asked about a job for; asked once per form / result page. */
+  asked: null as "form" | "result" | null,
   lastResultKey: "",
   delayedModalHandled: false,
-  finished: false, // final status written: stop filling (a new search in this tab is not this buyer)
   settings: { ...Settings.DEFAULTS } as Settings.Settings,
 };
 
@@ -476,13 +484,13 @@ function reportProgress(jobId: string, step: string, stepState: string, problems
 }
 
 /**
- * Is the job this tab holds still the active one? It may have been cancelled, expired or
- * replaced by a newer check since this page loaded. Unreachable service worker counts as no.
+ * Is the job this tab holds still its job? It may have been cancelled, expired, restarted
+ * from the 4473 or taken by another tab since. Unreachable service worker counts as no.
  */
 async function jobStillActive(job: TabJob): Promise<boolean> {
   try {
-    const reply = await send<JobGetReply<NicsJobView>>({ type: Msg.JOB_GET });
-    return !!reply && reply.ok && reply.job?.id === job.id;
+    const reply = await send<Reply>({ type: Msg.JOB_ACTIVE, jobId: job.id });
+    return !!reply && reply.ok;
   } catch {
     return false;
   }
@@ -514,7 +522,6 @@ function scrollToTop(): void {
 }
 
 async function fillStep(job: TabJob, record: BuyerRecord, step: Step): Promise<void> {
-  state.busy = true;
   state.filled.add(step);
   try {
     UI.banner({ level: "info", title: `Filling ${STEP_TITLE[step]} for ${job.name}...` });
@@ -555,9 +562,6 @@ async function fillStep(job: TabJob, record: BuyerRecord, step: Step): Promise<v
     XRT.warn("Fill failed:", step, errorText(err));
     UI.banner({ level: "error", title: `Could not finish filling ${STEP_TITLE[step]}. Please complete it manually.` });
     reportProgress(job.id, step, "error");
-  } finally {
-    state.busy = false;
-    schedule(); // the next step may have rendered while we were busy
   }
 }
 
@@ -673,8 +677,7 @@ async function handleResult(job: TabJob): Promise<void> {
   });
   if (reply.done) {
     // Forget the buyer. (A Delayed status only shows after its address modal was submitted,
-    // so the residence isn't needed any more either.)
-    state.finished = true;
+    // so the residence isn't needed any more either.) A new search in this tab is another job.
     state.job = null;
   }
 }
@@ -755,27 +758,116 @@ function schedule(): void {
   scheduled = setTimeout(() => void evaluate(), 300);
 }
 
-async function evaluate(): Promise<void> {
-  const job = state.job;
-  if (state.busy || !job || state.finished) return;
-  const page = detectPage();
-  if (page.kind === "step") {
-    // After submission a search form is a NEW search, not this buyer's.
-    if (!job.record) return;
-    UI.pinTitle(`${job.name} - E-Check`);
-    if (state.filled.has(page.step)) return;
-    // Re-check before every step: never fill for a check that is no longer the active one.
-    state.busy = true;
-    if (!(await jobStillActive(job))) {
-      state.busy = false;
-      dropJob();
+const CHOOSER_ID = "choose-job";
+
+/** This tab now works on `view`: the job is bound to it. */
+function takeJob(view: NicsJobView): void {
+  const { id, warnings, buyer, submitted } = view;
+  state.job = {
+    id,
+    warnings,
+    name: Buyer.displayName(buyer),
+    residence: buyer.residence,
+    // Already submitted (its result page is showing): never fill this buyer again.
+    record: submitted ? null : buyer,
+  };
+  state.filled.clear();
+  state.lastResultKey = "";
+  state.delayedModalHandled = false;
+}
+
+/** Several checks are waiting: ask which buyer this search is for. Nothing is filled meanwhile. */
+function chooseJob(step: Step, choices: JobChoice[]): void {
+  const pick = async (jobId: string): Promise<void> => {
+    try {
+      const reply = await send<JobClaimReply>({ type: Msg.JOB_CLAIM, step, jobId });
+      if (reply?.ok && reply.job) takeJob(reply.job);
+      else state.asked = null; // taken or cancelled meanwhile: look at what is waiting now
+    } catch {
       return;
     }
-    await fillStep(job, job.record, page.step);
-  } else if (page.kind === "result") {
-    UI.pinTitle(`${job.name} - E-Check`);
-    checkDelayedModal(job);
-    await handleResult(job);
+    schedule();
+  };
+  UI.ask({
+    id: CHOOSER_ID,
+    title: "Several background checks are waiting. Which buyer is this search for?",
+    lines: ["Nothing is filled until you choose."],
+    actions: [
+      ...choices.map((c) => ({ label: c.name || "(no name)", primary: true, onClick: () => void pick(c.id) })),
+      { label: "None of them (fill manually)" },
+    ],
+  });
+}
+
+/**
+ * Ask the SW for this tab's job, once per search form / result page. On a new search form
+ * this is what binds a waiting job to the tab.
+ */
+async function acquireJob(kind: "form" | "result", step: string): Promise<void> {
+  if (state.asked === kind) return;
+  state.asked = kind;
+  let reply: JobClaimReply;
+  try {
+    reply = await send<JobClaimReply>({ type: Msg.JOB_CLAIM, step });
+  } catch {
+    return;
+  }
+  if (!reply?.ok) return;
+  if (reply.job) takeJob(reply.job);
+  else if (reply.choices && step === "subject") chooseJob(step, reply.choices);
+}
+
+async function onStep(step: Step): Promise<void> {
+  // No job, or one whose search is already submitted (this form is then a NEW search).
+  if (step !== "subject") UI.unask(CHOOSER_ID); // the user went on without choosing
+  if (!state.job?.record) await acquireJob("form", step);
+  const job = state.job;
+  if (!job?.record) {
+    // Nothing for this form: stay out of the way (and don't leave the last buyer's name on the tab).
+    if (job) UI.pinTitle(null);
+    return;
+  }
+  UI.pinTitle(`${job.name} - E-Check`);
+  if (state.filled.has(step)) return;
+  // Re-check before every step: never fill for a check that is no longer this tab's.
+  if (!(await jobStillActive(job))) {
+    dropJob();
+    return;
+  }
+  await fillStep(job, job.record, step);
+}
+
+async function onResult(): Promise<void> {
+  UI.unask(CHOOSER_ID);
+  if (!state.job) await acquireJob("result", "result"); // e.g. the result page was reloaded
+  const job = state.job;
+  if (!job) return;
+  UI.pinTitle(`${job.name} - E-Check`);
+  checkDelayedModal(job);
+  await handleResult(job);
+}
+
+async function evaluate(): Promise<void> {
+  if (state.busy) {
+    state.dirty = true;
+    return;
+  }
+  const page = detectPage();
+  if (page.kind === "other") {
+    state.asked = null;
+    UI.unask(CHOOSER_ID);
+    return;
+  }
+  state.busy = true;
+  try {
+    if (page.kind === "step") await onStep(page.step);
+    else await onResult();
+  } finally {
+    state.busy = false;
+    if (state.dirty) {
+      state.dirty = false;
+      schedule(); // the page changed while we were busy (e.g. the next step rendered)
+    }
   }
 }
 
@@ -791,23 +883,7 @@ async function init(): Promise<void> {
   Settings.onChange(applySettings);
   applySettings(await Settings.load());
 
-  let reply: JobGetReply<NicsJobView>;
-  try {
-    reply = await send<JobGetReply<NicsJobView>>({ type: Msg.JOB_GET });
-  } catch {
-    return;
-  }
-  if (!reply || !reply.ok || !reply.job) return; // no active job: stay out of the way
-  const { id, warnings, buyer, submitted } = reply.job;
-  state.job = {
-    id,
-    warnings,
-    name: Buyer.displayName(buyer),
-    residence: buyer.residence,
-    // Already submitted (e.g. "Submit a Search" reloaded this tab): never fill this buyer again.
-    record: submitted ? null : buyer,
-  };
-
+  // Steps render in place, so watch the page; a job is asked for when a search form shows.
   new MutationObserver(schedule).observe(document.body, {
     childList: true,
     subtree: true,

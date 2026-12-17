@@ -1,31 +1,48 @@
 /**
- * Popup: status of the active background check + feature-flag settings.
+ * Popup: the active background checks + feature-flag settings.
  *
- * The popup only ever receives the buyer's name and the job's progress, never the buyer record.
+ * The popup only ever receives buyers' names and each job's progress, never a buyer record.
  */
 import { Msg, STEP_TITLE, type Step } from "../shared/xrt.ts";
 import * as Settings from "../shared/settings.ts";
 import * as FlagList from "../shared/flag-list.ts";
 import { send } from "../shared/messaging.ts";
-import type { JobGetReply, PopupJobView, Progress } from "../shared/types.ts";
+import type { JobListReply, PopupJobView } from "../shared/types.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
 const STEPS = Object.keys(STEP_TITLE) as Step[]; // in order
 
-let job: PopupJobView | null = null;
+let jobs: PopupJobView[] = [];
+/** The tab the popup was opened over. */
+let currentTabId: number | undefined;
+/** The job whose Cancel button is waiting for its confirming click. */
+let armedJobId: string | null = null;
+let armedTimer: ReturnType<typeof setTimeout> | undefined;
 
 // ---------------------------------------------------------------------------
 // Status
 // ---------------------------------------------------------------------------
 
+/** Not yet with a NICS tab (never was, or its tab closed before the search was submitted). */
+const isWaiting = (job: PopupJobView): boolean => job.nicsTabId === null && !job.submitted;
+
 /** @returns the text to show and a CSS class for its tone */
-function describeProgress(p: Progress | null, status: string): [text: string, cls: string] {
-  if (!p) return ["Waiting for the search form (sign in, then start the E-Check)", ""];
+function describeProgress(job: PopupJobView): [text: string, cls: string] {
+  const p = job.progress;
+  if (isWaiting(job)) return ["Waiting for a NICS tab (sign in, then start the E-Check)", "state-warn"];
+  if (!p) return ["Waiting for the search form", ""];
   if (p.step === "result") {
     if (p.state === "wait") return ["Submitted (New). Click Retrieve Status in NICS.", "state-warn"];
-    if (p.state === "final") return [`Result: ${status || "final"}`, "state-ok"];
-    return [`Status: ${status || "submitted"}. Waiting for a final status.`, ""];
+    if (p.state === "final") return [`Result: ${job.status || "final"}`, "state-ok"];
+    return [`Status: ${job.status || "submitted"}. Waiting for a final status.`, ""];
   }
   const index = STEPS.indexOf(p.step as Step);
   const title = `${index + 1 || "?"}/${STEPS.length} ${index >= 0 ? STEP_TITLE[p.step as Step] : p.step}`;
@@ -43,44 +60,91 @@ function describeProgress(p: Progress | null, status: string): [text: string, cl
   }
 }
 
-function render(): void {
-  $("idle").hidden = !!job;
-  $("active").hidden = !job;
-  if (!job) return;
+function row(label: string, value: HTMLElement): HTMLElement {
+  const r = el("div", "row");
+  r.append(el("span", "label", label), value);
+  return r;
+}
 
-  $("buyer").textContent = job.buyerName || "(no name)";
+function cancelButton(job: PopupJobView): HTMLButtonElement {
+  // Two clicks to cancel (no confirm() dialogs in the popup).
+  const armed = armedJobId === job.id;
+  const button = el("button", armed ? "danger armed" : "danger", armed ? "Click to confirm" : "Cancel check");
+  button.type = "button";
+  button.addEventListener("click", async () => {
+    clearTimeout(armedTimer);
+    if (armedJobId !== job.id) {
+      armedJobId = job.id;
+      armedTimer = setTimeout(() => {
+        armedJobId = null;
+        render();
+      }, 3000);
+      render();
+      return;
+    }
+    armedJobId = null;
+    await send({ type: Msg.JOB_CLEAR, jobId: job.id }).catch(() => {});
+    await refresh();
+  });
+  return button;
+}
 
-  const [text, cls] = describeProgress(job.progress, job.status);
-  const step = $("step");
-  step.textContent = text;
-  step.className = `value ${cls}`;
+function jobCard(job: PopupJobView): HTMLElement {
+  const current = currentTabId !== undefined && (job.nicsTabId === currentTabId || job.sourceTabId === currentTabId);
 
-  $("ntn-row").hidden = !job.ntn;
-  $("ntn").textContent = job.ntn || "";
+  const card = el("div", current ? "job current" : "job");
+  const head = el("div", "head");
+  head.append(el("span", "name", job.buyerName || "(no name)"));
+  if (current) head.append(el("span", "tag current", "This tab"));
+  else if (isWaiting(job)) head.append(el("span", "tag waiting", "Waiting"));
+  card.append(head);
 
-  for (const k of ["a", "b", "c"] as const) $(`q27${k}`).classList.toggle("done", job.written[k]);
+  const [text, cls] = describeProgress(job);
+  card.append(row("NICS", el("span", `value ${cls}`, text)));
+  if (job.ntn) card.append(row("NTN", el("span", "value mono", job.ntn)));
+
+  const q27 = el("span", "value");
+  for (const k of ["a", "b", "c"] as const) q27.append(el("span", job.written[k] ? "q done" : "q", k));
+  card.append(row("4473 Q27", q27));
 
   const mins = Math.max(0, Math.round((job.expiresAt - Date.now()) / 60000));
-  $("expires").textContent = `in ${mins} min`;
+  card.append(row("Expires", el("span", "value muted", `in ${mins} min`)));
 
-  const warn = job.warnings.filter((w) => w.level === "manual");
-  const box = $("warnings");
-  box.hidden = !warn.length;
-  box.replaceChildren(
-    ...warn.map((w) => {
-      const d = document.createElement("div");
-      d.textContent = w.text;
-      return d;
-    })
-  );
+  const manual = job.warnings.filter((w) => w.level === "manual");
+  if (manual.length) {
+    const box = el("div", "warnings");
+    box.append(...manual.map((w) => el("div", "", w.text)));
+    card.append(box);
+  }
+
+  const buttons = el("div", "buttons");
+  const nics = el("button", "", "NICS tab");
+  nics.type = "button";
+  nics.disabled = job.nicsTabId === null;
+  nics.addEventListener("click", () => {
+    if (job.nicsTabId !== null) void focusTab(job.nicsTabId);
+  });
+  const form = el("button", "", "4473 tab");
+  form.type = "button";
+  form.addEventListener("click", () => void focusTab(job.sourceTabId));
+  buttons.append(nics, form, cancelButton(job));
+  card.append(buttons);
+  return card;
+}
+
+function render(): void {
+  $("idle").hidden = jobs.length > 0;
+  const list = $("jobs");
+  list.hidden = !jobs.length;
+  list.replaceChildren(...jobs.map(jobCard));
 }
 
 async function refresh(): Promise<void> {
   try {
-    const reply = await send<JobGetReply<PopupJobView>>({ type: Msg.JOB_GET });
-    job = reply && reply.ok ? reply.job : null;
+    const reply = await send<JobListReply>({ type: Msg.JOB_LIST });
+    jobs = reply && reply.ok ? reply.jobs : [];
   } catch {
-    job = null;
+    jobs = [];
   }
   render();
 }
@@ -93,36 +157,6 @@ async function focusTab(tabId: number): Promise<void> {
   } catch {
     // Tab is gone.
   }
-}
-
-function wireButtons(): void {
-  $("go-nics").addEventListener("click", () => {
-    if (job && job.nicsTabId !== null) void focusTab(job.nicsTabId);
-  });
-  $("go-4473").addEventListener("click", () => {
-    if (job) void focusTab(job.sourceTabId);
-  });
-
-  // Two clicks to cancel (no confirm() dialogs in the popup).
-  const cancel = $("cancel");
-  let armed: ReturnType<typeof setTimeout> | null = null;
-  const disarm = (): void => {
-    if (armed) clearTimeout(armed);
-    armed = null;
-    cancel.classList.remove("armed");
-    cancel.textContent = "Cancel check";
-  };
-  cancel.addEventListener("click", async () => {
-    if (!armed) {
-      cancel.classList.add("armed");
-      cancel.textContent = "Click to confirm";
-      armed = setTimeout(disarm, 3000);
-      return;
-    }
-    disarm();
-    await send({ type: Msg.JOB_CLEAR }).catch(() => {});
-    await refresh();
-  });
 }
 
 // ---------------------------------------------------------------------------
@@ -140,14 +174,24 @@ async function renderFlags(): Promise<void> {
 
 // ---------------------------------------------------------------------------
 
-$("version").textContent = `v${chrome.runtime.getManifest().version}`;
-wireButtons();
-void renderFlags();
-Settings.onChange(showDevMode);
-void refresh();
+async function init(): Promise<void> {
+  $("version").textContent = `v${chrome.runtime.getManifest().version}`;
+  void renderFlags();
+  Settings.onChange(showDevMode);
 
-// Live updates while the popup is open.
-chrome.storage.onChanged.addListener((_changes, area) => {
-  if (area === "session") void refresh();
-});
-setInterval(render, 30000); // expiry countdown
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    currentTabId = tab?.id;
+  } catch {
+    // Not knowing the tab only costs the "This tab" highlight.
+  }
+  await refresh();
+
+  // Live updates while the popup is open.
+  chrome.storage.onChanged.addListener((_changes, area) => {
+    if (area === "session") void refresh();
+  });
+  setInterval(render, 30000); // expiry countdown
+}
+
+void init();

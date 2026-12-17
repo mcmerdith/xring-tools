@@ -15,7 +15,7 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 
 ## Decisions
 
-- Autofill runs automatically when a NICS step loads and an active Job exists.
+- Autofill runs automatically when a NICS step loads and the tab has a Job (see "Jobs").
 - Continue is clicked only with the **Auto-continue** setting on, and only after a step fills
   with no problems (see "Popup and settings"). Never past Verify; never Finish.
 - After a step fills (without auto-continue), the page scrolls back to the top.
@@ -49,32 +49,64 @@ service worker
    └─ open NICS tab (https://www.cjis.gov/nics/PRServletSSO)
 NICS tab  (www.cjis.gov/nics/...!ECheckPortal_TabThread_<n>)
   content/nics.ts
-   ├─ request Job from SW
    ├─ detect page: step 1/2/3/Verify, or Result page
-   ├─ step: confirm with the SW that the Job is still the active one, then fill in stacked
+   ├─ search form shows: ask the SW for this tab's Job (JOB_CLAIM; binds a waiting Job)
+   ├─ step: confirm with the SW that the Job is still this tab's, then fill in stacked
    │        bursts, wait for Pega idle, verify, show a banner (user clicks Continue / Finish)
    └─ result: read NTN + status → SW (with the Job id); fill the Delayed address modal
-service worker → 4473 tab: fill Q27.a/b/c, highlight. User clicks Save. Job cleared.
+service worker → 4473 tab: fill Q27.a/b/c, highlight. User clicks Save. Job removed.
 ```
+
+## Jobs
+
+Several checks can be active at once (e.g. one is Researching while the next is started).
+
+- **One Job per 4473**, matched by form URL; at most `MAX_JOBS` (5) at a time, a sixth is
+  refused with a message.
+- **"NICS Web" clicked again on a 4473 that has a Job:**
+  - not submitted yet → the SW answers `code: "in-progress"` and the 4473 shows a modal:
+    "A NICS check is in progress for this 4473. Restart the check with the current 4473
+    data?" Restart sends the data again with `restart: true`; the old Job is replaced (the
+    NICS tab that had it is told it is stale) and a new NICS tab opens.
+  - submitted → refused (`code: "submitted"`): "A NICS check has already been submitted for
+    this 4473." The existing Job has to be cancelled in the popup first.
+- **Binding to a NICS tab** (`claimJob` in the SW, `JOB_CLAIM` from `nics.ts`). A Job starts
+  out *waiting* (`nicsTabId: null`) and is bound when autofill starts:
+  - a tab asks once per search form, and once on a result page (to get its Job back after a
+    reload);
+  - a tab that already has an unsubmitted Job gets it back;
+  - otherwise, only on the first step, a waiting Job is bound: the one "NICS Web" opened this
+    tab for (`openedTabId`), else the only one waiting. With several waiting, the SW returns
+    their names and the NICS page shows a modal chooser; nothing is filled until the user
+    picks one (or "None of them").
+  - from then on only that tab may report for the Job (`NICS_PROGRESS`, `NICS_RESULT`,
+    `JOB_ACTIVE`); anyone else gets `stale: true`.
+  - if the tab closes before the search is submitted, the Job waits again. The same happens,
+    when another tab asks for a Job, to Jobs whose tab is no longer on NICS.
+  - the binding shows in the tab title ("<buyer> - E-Check") and in the popup.
+- **Submitted** (`job.submitted`): set when the tab reports the result page. No more filling
+  for this buyer; a search form that appears in that tab afterwards is a new search and may
+  take another waiting Job. A submitted Job is never offered to another tab.
+- **Expiry:** 60 minutes from the start (NICS can take a full 30 minutes to return a status),
+  starting over when the search is submitted. One alarm, set for the earliest expiry; expired
+  Jobs are also dropped whenever the Jobs are read.
+- A Job ends on: write-back done, its 4473 tab closed, cancel in the popup, or expiry.
 
 ## Data handling (memory only)
 
-- Job in `chrome.storage.session`, access level `TRUSTED_CONTEXTS` (set explicitly). Content
+- Jobs in `chrome.storage.session`, access level `TRUSTED_CONTEXTS` (set explicitly). Content
   scripts receive data by messaging the SW.
 - Never use `storage.local`/`sync`, `localStorage`, IndexedDB, or log PII to the console.
-- Clear on: write-back done, 4473 tab closed, user cancels in the popup, or TTL (60 min: NICS can take
-  a full 30 minutes to return a status).
-- One active Job at a time. A new "NICS Web" click replaces the previous Job. (Several
-  simultaneous Jobs, bound to tabs, are planned.)
-- A NICS tab keeps its own copy of the Job, so the SW's copy going away is not enough:
-  - before filling each step the tab asks the SW whether its Job id is still the active one,
-    and drops its copy (and says so) if not;
-  - every `NICS_PROGRESS` / `NICS_RESULT` carries the Job id; the SW answers a missing or
-    different id with `stale: true`, which also makes the tab drop its copy;
+- Only the NICS tab that takes a Job receives its buyer record. The chooser gets names only.
+- A NICS tab keeps its own copy of its Job, so the SW's copy going away is not enough:
+  - before filling each step the tab asks the SW whether the Job is still its own
+    (`JOB_ACTIVE`), and drops its copy (and says so) if not;
+  - every `NICS_PROGRESS` / `NICS_RESULT` carries the Job id; the SW answers a missing,
+    unknown or other tab's id with `stale: true`, which also makes the tab drop its copy;
   - once the result page shows, the tab keeps only the name and residence; on a final status,
     nothing.
-- The popup never receives the buyer record, only the display name.
-- The SW runs everything that touches the Job one at a time (a promise queue), so a slow Q27
+- The popup never receives a buyer record, only display names.
+- The SW runs everything that touches the Jobs one at a time (a promise queue), so a slow Q27
   write can't bring back a Job that was cancelled meanwhile.
 
 ## Normalized buyer record
@@ -343,16 +375,21 @@ those too on a final status.
     `nics.ts`; the MAIN world can't read extension storage. Anything but `on` (including
     "not set yet") means off.
 - **New search in the same tab:** once this buyer's search reaches the result page
-  (`job.submitted`), a search form that appears afterwards is a new search and is not filled.
+  (`job.submitted`), a search form that appears afterwards is a new search and is not filled
+  with this buyer (see "Jobs").
 
 ## Popup and settings
 
 The toolbar popup (`src/popup/`) is the status panel and holds the everyday settings; test-only
 settings are on a separate options page (below).
 
-- **Status:** buyer name, NICS progress (step n/4 and filling / filled / needs attention, then
-  the result status), NTN, which Q27 fields have been written, and the job's expiry. Buttons to
-  focus the NICS or 4473 tab, and "Cancel check" (two clicks) → `JOB_CLEAR`.
+- **Status:** one card per active Job (`JOB_LIST`): buyer name, NICS progress (step n/4 and
+  filling / filled / needs attention, then the result status), NTN, which Q27 fields have been
+  written, and the Job's expiry. Buttons to focus its NICS or 4473 tab, and "Cancel check"
+  (two clicks) → `JOB_CLEAR {jobId}`.
+  - The Job whose NICS tab or 4473 is the current tab is highlighted ("This tab").
+  - A Job with no NICS tab yet is tagged "Waiting" ("Waiting for a NICS tab").
+  - The toolbar badge shows the number of active Jobs.
 - Progress comes from `nics.ts` via `NICS_PROGRESS` `{step, state, problems}` (no buyer data);
   the SW keeps it on the job. The popup listens to `storage.session` changes for live updates.
 - **Feature flags** (`src/shared/settings.ts`): stored in `chrome.storage.local`. They aren't

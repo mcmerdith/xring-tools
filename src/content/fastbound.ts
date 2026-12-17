@@ -12,7 +12,16 @@ import * as Settings from "../shared/settings.ts";
 import * as UI from "../shared/ui.ts";
 import * as Input from "../shared/input.ts";
 import { send, errorText } from "../shared/messaging.ts";
-import type { JobStartReply, Q27Outcome, Q27Results, Q27WriteMsg, Q27WriteReply, Residence } from "../shared/types.ts";
+import type {
+  BuyerRecord,
+  JobStartReply,
+  Q27Outcome,
+  Q27Results,
+  Q27WriteMsg,
+  Q27WriteReply,
+  Residence,
+  Warning,
+} from "../shared/types.ts";
 
 const { Msg, FastBound } = XRT;
 
@@ -144,14 +153,41 @@ async function onWindowMessage(event: MessageEvent): Promise<void> {
   const { buyer, warnings } = normalized;
   const name = Buyer.displayName(buyer);
   if (!buyerNameOnPage() && name) UI.pinTitle(`${name} - 4473`);
+  await startJob(buyer, warnings, false);
+}
 
+const RESTART_ID = "restart-check";
+
+/**
+ * Hand the buyer to the service worker, which opens NICS. One check per 4473: if this one
+ * already has a check, the service worker says so, and the user decides (or is told why not).
+ */
+async function startJob(buyer: BuyerRecord, warnings: Warning[], restart: boolean): Promise<void> {
   try {
     const res = await send<JobStartReply>({
       type: Msg.JOB_START,
       buyer,
       warnings,
       formUrl: window.location.origin + window.location.pathname,
+      ...(restart && { restart }),
     });
+    if (res && !res.ok && res.code === "in-progress") {
+      UI.ask({
+        id: RESTART_ID,
+        title: "A NICS check is in progress for this 4473.",
+        lines: ["Restart the check with the current 4473 data?"],
+        actions: [
+          { label: "Restart the check", primary: true, onClick: () => void startJob(buyer, warnings, true) },
+          { label: "Keep the current check" },
+        ],
+      });
+      return;
+    }
+    if (res && !res.ok && res.code) {
+      // Already submitted for this 4473, or too many checks at once.
+      UI.banner({ level: "error", title: res.error });
+      return;
+    }
     if (!res || !res.ok) throw new Error(res?.error || "No response");
     UI.banner({
       level: warnings.some((w) => w.level === "manual") ? "warning" : "info",

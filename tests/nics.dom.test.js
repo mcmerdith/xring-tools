@@ -25,7 +25,7 @@ function makeJob() {
     arn: "000111222",
     residence: { street: "1 Test St", city: "Newark", cityLimits: "Yes", state: "DE", zip: "19713", county: "New Castle" },
   });
-  return { id: "j1", buyer, warnings, written: { a: false, b: false, c: false }, ntn: null };
+  return { id: "j1", buyer, warnings, submitted: false };
 }
 
 /**
@@ -41,14 +41,26 @@ function load(file, { job = null, settings = {}, setup } = {}) {
   });
   const { window } = dom;
   const sent = [];
-  // What the fake service worker holds; tests change it to simulate a cancel or a newer check.
-  const sw = { job, reply: { ok: true, done: true, results: { q27a: "written", q27b: "written", q27c: "written" } } };
+  // The fake service worker. `job` is the job this tab gets (and keeps); tests change it to
+  // simulate a cancel or a restart. `choices` are waiting jobs the user must pick from.
+  const sw = {
+    job,
+    choices: null,
+    reply: { ok: true, done: true, results: { q27a: "written", q27b: "written", q27c: "written" } },
+  };
   window.chrome = {
     runtime: {
       id: "test-ext",
       sendMessage: async (m) => {
         sent.push(plain(m));
-        if (m.type === "xrt/job/get") return { ok: true, job: sw.job ? plain(sw.job) : null };
+        if (m.type === "xrt/job/claim") {
+          if (sw.choices && m.jobId) sw.job = sw.choices.find((c) => c.id === m.jobId) || null;
+          else if (sw.choices) return { ok: true, job: null, choices: sw.choices.map((c) => ({ id: c.id, name: c.name })) };
+          return { ok: true, job: sw.job ? plain(sw.job) : null };
+        }
+        if (m.type === "xrt/job/active") {
+          return sw.job && sw.job.id === m.jobId ? { ok: true } : { ok: false, stale: true, error: "No longer active." };
+        }
         return plain(sw.reply);
       },
       onMessage: { addListener() {} },
@@ -183,16 +195,92 @@ test("readResult: New before retrieval, Proceed after", { skip: !have(cap(" (Sta
   assert.ok(after.lastName && after.firstName, "buyer name readable on the result page");
 });
 
-test("a cancelled or replaced check is not filled, and the tab says so", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("a check cancelled or restarted between steps is not filled further, and the tab says so", { skip: !have(cap(""), PAYLOAD) }, async () => {
   for (const next of [null, { ...makeJob(), id: "j2" }]) {
-    const { window, doc, sw } = load(cap(""), { job: makeJob() });
-    await new Promise((r) => setTimeout(r, 50)); // the tab has loaded the job...
-    sw.job = next; // ...and it is gone (or replaced) before the first step is filled
+    const { window, doc, sw, sent } = load(cap(""), { job: makeJob() });
+    await waitForFill(window, "Subject Data");
+    sw.job = next; // the job is gone (or replaced) while the user reviews step 1...
+
+    // ...and then the next step renders.
+    const ref = doc.querySelector("input[name='TaskSectionReference']");
+    ref.value = "SearchReuestSubjectRaceAndEth";
+    ref.setAttribute("value", ref.value);
     await new Promise((r) => setTimeout(r, 600));
+
     assert.match(bannerText(window), /cancelled, expired or replaced/);
-    assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
-    assert.equal(val(doc, "input[type=text][name$='$pSSN']"), "");
+    assert.ok(!sent.some((m) => m.type === "xrt/nics/progress" && m.step === "race"), "step 2 was not started");
+    // The tab does not help itself to another job in the middle of a search.
+    assert.equal(sent.filter((m) => m.type === "xrt/job/claim").length, 1);
   }
+});
+
+function modalQuestions(window) {
+  const host = window.document.getElementById("xrt-modal-host");
+  return host ? [...host.shadowRoot.querySelectorAll(".ask")] : [];
+}
+
+test("several checks waiting: the tab asks which buyer, and fills nothing until told", { skip: !have(cap(""), PAYLOAD) }, async () => {
+  const other = makeJob();
+  other.id = "j2";
+  other.buyer.lastName = "Other";
+  const choices = [
+    { ...other, name: "Olive Other" },
+    { ...makeJob(), name: "Test E Tester IV" },
+  ];
+  const click = (window, label) =>
+    [...modalQuestions(window)[0].querySelectorAll("button")].find((b) => b.textContent === label).click();
+
+  // Pick a buyer: that job is filled.
+  {
+    const { window, doc, sw, sent } = load(cap(""));
+    sw.choices = choices;
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(modalQuestions(window).length, 1);
+    assert.match(modalQuestions(window)[0].textContent, /Which buyer is this search for\?.*Olive Other.*Test E Tester IV/);
+    assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
+    assert.equal(bannerText(window), "");
+
+    click(window, "Test E Tester IV");
+    await waitForFill(window, "Subject Data");
+    assert.equal(modalQuestions(window).length, 0);
+    assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "Tester");
+    assert.equal(doc.title, "Test E Tester IV - E-Check");
+    assert.deepEqual(
+      sent.filter((m) => m.type === "xrt/job/claim"),
+      [
+        { type: "xrt/job/claim", step: "subject" },
+        { type: "xrt/job/claim", step: "subject", jobId: "j1" },
+      ]
+    );
+  }
+
+  // Pick none: the form is left alone.
+  {
+    const { window, doc, sw, sent } = load(cap(""));
+    sw.choices = choices;
+    await new Promise((r) => setTimeout(r, 600));
+    click(window, "None of them (fill manually)");
+    await new Promise((r) => setTimeout(r, 600));
+    assert.equal(modalQuestions(window).length, 0);
+    assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
+    assert.equal(sent.filter((m) => m.type === "xrt/job/claim").length, 1);
+  }
+});
+
+test("a job is asked for only when a search form or result page shows", { skip: !have(cap(""), cap(" (Status Page)")) }, async () => {
+  const claims = (sent) => sent.filter((m) => m.type === "xrt/job/claim").map((m) => m.step);
+
+  const form = load(cap(""));
+  await new Promise((r) => setTimeout(r, 800));
+  assert.deepEqual(claims(form.sent), ["subject"], "once per form, not on every page change");
+
+  const result = load(cap(" (Status Page)"));
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(claims(result.sent), ["result"]);
+
+  const other = load(cap(""), { setup: (w) => w.document.querySelector("input[name='TaskSectionReference']").remove() });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.deepEqual(claims(other.sent), [], "no search form: nothing is asked");
 });
 
 test("a result the service worker calls stale stops the tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {

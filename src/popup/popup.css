@@ -49,6 +49,47 @@ p {
 .small { font-size: 12px; }
 .mono { font-family: Consolas, ui-monospace, monospace; }
 
+.job {
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--line);
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+
+.job + .job { margin-top: 8px; }
+
+/* The check this tab belongs to (its NICS tab or its 4473). */
+.job.current {
+  border-color: var(--accent);
+  background: #eff6ff;
+}
+
+.job .head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.job .name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  background: var(--line);
+  color: var(--muted);
+}
+
+.tag.current { background: var(--accent); color: #fff; }
+.tag.waiting { background: #fef3c7; color: #92400e; }
+
 .row {
   display: flex;
   gap: 8px;

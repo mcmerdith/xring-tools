@@ -6,10 +6,14 @@
 export const Msg = {
   /** fastbound.ts → SW: buyer data captured, start a job and open NICS. */
   JOB_START: "xrt/job/start",
-  /** nics.ts / popup → SW: get the active job (or null). */
-  JOB_GET: "xrt/job/get",
-  /** popup → SW: discard the active job. */
+  /** popup → SW: the active jobs (names and progress, no buyer records). */
+  JOB_LIST: "xrt/job/list",
+  /** popup → SW: cancel one job. */
   JOB_CLEAR: "xrt/job/clear",
+  /** nics.ts → SW: the job for this tab; binds a waiting job to it when a new search starts. */
+  JOB_CLAIM: "xrt/job/claim",
+  /** nics.ts → SW: is this tab's job still its job? */
+  JOB_ACTIVE: "xrt/job/active",
   /** nics.ts → SW: which step is showing and how the fill went (no buyer data). */
   NICS_PROGRESS: "xrt/nics/progress",
   /** nics.ts → SW: NTN and/or status observed on the NICS result page. */
@@ -35,14 +39,18 @@ export const NICS_START_URL = "https://www.cjis.gov/nics/PRServletSSO";
 
 /** chrome.storage.session keys. Session storage is RAM only; never use local/sync. */
 export const StorageKey = {
-  JOB: "job",
+  JOBS: "jobs",
 } as const;
 
 /**
- * Jobs expire after this long even if never completed. NICS can take a full 30 minutes to
- * return a status, so this has to be comfortably longer than that.
+ * Jobs expire after this long even if never completed; the clock restarts when the search is
+ * submitted. NICS can take a full 30 minutes to return a status, so this has to be comfortably
+ * longer than that.
  */
 export const JOB_TTL_MINUTES = 60;
+
+/** Most background checks that can be active at once. */
+export const MAX_JOBS = 5;
 
 /** NICS E-Check steps, in order, with the titles shown to the user. */
 export const STEP_TITLE = {

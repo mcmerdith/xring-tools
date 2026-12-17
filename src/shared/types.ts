@@ -90,31 +90,48 @@ export interface Written {
   c: boolean;
 }
 
-/** The background check the service worker keeps in chrome.storage.session. */
+/**
+ * A background check. The service worker keeps the active ones (one per 4473) in
+ * chrome.storage.session.
+ */
 export interface Job {
   id: string;
   createdAt: number;
+  /** Restarts when the search is submitted. */
+  expiresAt: number;
   /** The 4473 tab the check came from, and its form URL (origin + path). */
   sourceTabId: number;
   formUrl: string;
   buyer: BuyerRecord;
   warnings: Warning[];
+  /** The tab "NICS Web" opened for this check: it takes this job without asking. */
+  openedTabId: number | null;
+  /**
+   * The NICS tab working on this job ("bound"). Set when autofill starts there; cleared if
+   * that tab closes or leaves NICS, which frees an unsubmitted job for another tab.
+   */
   nicsTabId: number | null;
+  /** The search reached the NICS result page. */
+  submitted: boolean;
   written: Written;
   ntn: string | null;
   status?: string;
   progress?: Progress;
 }
 
-/** The job as a NICS tab sees it. */
+/** The job as the NICS tab working on it sees it. */
 export interface NicsJobView {
   id: string;
   buyer: BuyerRecord;
   warnings: Warning[];
-  written: Written;
-  ntn: string | null;
   /** This buyer's search already reached the result page. */
   submitted: boolean;
+}
+
+/** A job a NICS tab may pick when several are waiting: the buyer's name only. */
+export interface JobChoice {
+  id: string;
+  name: string;
 }
 
 /** The job as the popup sees it: the buyer's name, never the record. */
@@ -149,12 +166,30 @@ export interface JobStartMsg {
   buyer: BuyerRecord;
   warnings: Warning[];
   formUrl: string;
+  /** Replace this 4473's check that is in progress (the user confirmed). */
+  restart?: boolean;
 }
-export interface JobGetMsg {
-  type: "xrt/job/get";
+/** Popup → SW. */
+export interface JobListMsg {
+  type: "xrt/job/list";
 }
+/** Popup → SW. */
 export interface JobClearMsg {
   type: "xrt/job/clear";
+  jobId: string;
+}
+/** NICS tab → SW: the job for this tab (see `claimJob` in the service worker). */
+export interface JobClaimMsg {
+  type: "xrt/job/claim";
+  /** The page showing: a step key, or "result". */
+  step: string;
+  /** The user's pick, when several jobs were waiting. */
+  jobId?: string;
+}
+/** NICS tab → SW: is this still my job? */
+export interface JobActiveMsg {
+  type: "xrt/job/active";
+  jobId: string;
 }
 export interface NicsProgressMsg {
   type: "xrt/nics/progress";
@@ -180,18 +215,34 @@ export interface Q27WriteMsg {
   response?: string;
 }
 
-export type Message = JobStartMsg | JobGetMsg | JobClearMsg | NicsProgressMsg | NicsResultMsg | Q27WriteMsg;
+export type Message =
+  | JobStartMsg
+  | JobListMsg
+  | JobClearMsg
+  | JobClaimMsg
+  | JobActiveMsg
+  | NicsProgressMsg
+  | NicsResultMsg
+  | Q27WriteMsg;
 
 /** Every reply is one of these: failure carries a user-facing reason. */
 export interface Failure {
   ok: false;
   error: string;
-  /** The sender's job is gone or replaced; it should drop its copy. */
+  /** The sender's job is gone, replaced or with another tab; it should drop its copy. */
   stale?: boolean;
+  /**
+   * Why a job could not be started. "in-progress": this 4473 has a check that isn't submitted
+   * yet (ask the user, then send `restart`). "submitted": it has one that is. "limit": too many
+   * active checks.
+   */
+  code?: "in-progress" | "submitted" | "limit";
 }
 export type Reply<T extends object = object> = ({ ok: true } & T) | Failure;
 
 export type JobStartReply = Reply<{ jobId: string }>;
-export type JobGetReply<View> = Reply<{ job: View | null }>;
+export type JobListReply = Reply<{ jobs: PopupJobView[] }>;
+/** `choices`: several jobs are waiting and the user has to pick one (then `job` is null). */
+export type JobClaimReply = Reply<{ job: NicsJobView | null; choices?: JobChoice[] }>;
 export type NicsResultReply = Reply<{ decision: string; wrote: boolean; done?: boolean; results?: Q27Results }>;
 export type Q27WriteReply = Reply<{ results: Q27Results }>;

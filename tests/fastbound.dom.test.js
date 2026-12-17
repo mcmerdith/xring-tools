@@ -19,6 +19,7 @@ function load() {
   const { window } = dom;
 
   const sent = [];
+  const sw = { reply: () => ({ ok: true, jobId: "j1" }) }; // the fake service worker's answer
   const posted = [];
   let listener = null;
   const confirms = [];
@@ -32,7 +33,7 @@ function load() {
       getManifest: () => ({ name: "X-Ring Tools", version: "0.1.0" }),
       sendMessage: async (m) => {
         sent.push(m);
-        return { ok: true, jobId: "j1" };
+        return sw.reply(m);
       },
       onMessage: { addListener: (fn) => (listener = fn) },
     },
@@ -49,7 +50,18 @@ function load() {
   const callListener = (msg) =>
     new Promise((resolve) => listener(msg, { id: "test-ext" }, resolve));
 
-  return { window, sent, posted, confirms, callListener };
+  return { window, sent, sw, posted, confirms, callListener };
+}
+
+/** Questions showing in the modal (its host is removed once all are answered). */
+function modalQuestions(window) {
+  const host = window.document.getElementById("xrt-modal-host");
+  return host ? [...host.shadowRoot.querySelectorAll(".ask")] : [];
+}
+
+function bannerText(window) {
+  const box = window.document.getElementById("xrt-banner-host")?.shadowRoot.querySelector(".box");
+  return box ? box.textContent : "";
 }
 
 function postBuyerData(window, payload) {
@@ -105,7 +117,64 @@ test("buyer data + scraped Q10/Q20 are sent to the service worker", { skip: !hav
   assert.deepEqual(plain(m.warnings), []);
 });
 
-test("messages from other origins/sources are ignored", { skip: !haveCapture }, async () => {
+test("a check already in progress for this 4473: ask before restarting it", { skip: !haveCapture }, async () => {
+  const payload = JSON.parse(fs.readFileSync(PAYLOAD, "utf8"));
+  const button = (window, label) => [...modalQuestions(window)[0].querySelectorAll("button")].find((b) => b.textContent === label);
+  const inProgress = (m) =>
+    m.restart ? { ok: true, jobId: "j2" } : { ok: false, code: "in-progress", error: "A NICS check is in progress for this 4473." };
+
+  // Restart: the same data is sent again, marked as a restart.
+  {
+    const { window, sent, sw } = load();
+    sw.reply = inProgress;
+    postBuyerData(window, payload);
+    await tick();
+    assert.equal(modalQuestions(window).length, 1);
+    assert.match(
+      modalQuestions(window)[0].textContent,
+      /A NICS check is in progress for this 4473\.\s*Restart the check with the current 4473 data\?/
+    );
+    button(window, "Restart the check").click();
+    await tick();
+    assert.equal(modalQuestions(window).length, 0);
+    assert.deepEqual(sent.map((m) => [m.type, m.restart]), [
+      ["xrt/job/start", undefined],
+      ["xrt/job/start", true],
+    ]);
+    assert.deepEqual(plain(sent[1].buyer), plain(sent[0].buyer));
+    assert.match(bannerText(window), /Opening NICS/);
+  }
+
+  // Keep: nothing more is sent.
+  {
+    const { window, sent, sw } = load();
+    sw.reply = inProgress;
+    postBuyerData(window, payload);
+    await tick();
+    button(window, "Keep the current check").click();
+    await tick();
+    assert.equal(sent.length, 1);
+    assert.doesNotMatch(bannerText(window), /Opening NICS/);
+  }
+});
+
+test("a check already submitted for this 4473, or too many checks: refused with the reason", { skip: !haveCapture }, async () => {
+  const payload = JSON.parse(fs.readFileSync(PAYLOAD, "utf8"));
+  for (const [code, error] of [
+    ["submitted", "A NICS check has already been submitted for this 4473. To run another, cancel it in the X-Ring Tools popup first."],
+    ["limit", "5 background checks are already active. Finish or cancel one in the X-Ring Tools popup first."],
+  ]) {
+    const { window, sent, sw } = load();
+    sw.reply = () => ({ ok: false, code, error });
+    postBuyerData(window, payload);
+    await tick();
+    assert.equal(sent.length, 1);
+    assert.equal(modalQuestions(window).length, 0, "no offer to restart");
+    assert.ok(bannerText(window).includes(error), code);
+  }
+});
+
+test("messages from other origins/sources are ignored",{ skip: !haveCapture }, async () => {
   const { window, sent } = load();
   const msg = {
     extensionType: "FastBound.Autofill",
@@ -151,11 +220,7 @@ test("Q27 write-back asks on the page before replacing a different value", { ski
   const { window, callListener, confirms } = load();
   const doc = window.document;
   const ntn = doc.getElementById("Q27B_NicsStateTransactionNumber");
-  // The questions are shown in a modal (its host is removed once all are answered).
-  const asks = () => {
-    const host = doc.getElementById("xrt-modal-host");
-    return host ? [...host.shadowRoot.querySelectorAll(".ask")] : [];
-  };
+  const asks = () => modalQuestions(window);
   const click = (box, label) => [...box.querySelectorAll("button")].find((b) => b.textContent === label).click();
   const write = (value) => callListener({ type: "xrt/q27/write", formUrl: FORM_URL, ntn: value });
 

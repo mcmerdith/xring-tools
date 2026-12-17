@@ -197,6 +197,15 @@ export function ask({ id, title, lines = [], actions }: AskOptions): void {
   row.querySelector("button")?.focus();
 }
 
+/** Take back a question that no longer applies (see `ask`). */
+export function unask(id: string): void {
+  const host = document.getElementById(MODAL_HOST_ID);
+  const dialog = host?.shadowRoot?.querySelector(".dialog");
+  if (!host || !dialog) return;
+  [...dialog.querySelectorAll(".ask")].find((q) => q.getAttribute("data-ask") === id)?.remove();
+  if (!dialog.querySelector(".ask")) host.remove();
+}
+
 // ---------------------------------------------------------------------------
 // Dev Mode strip
 // ---------------------------------------------------------------------------
