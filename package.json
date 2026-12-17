@@ -1,6 +1,6 @@
 {
   "name": "xring-tools",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "X-Ring Tools Chrome extension. Source is TypeScript in src/; `pnpm build` produces the loadable extension in build/.",

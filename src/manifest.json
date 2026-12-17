@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "X-Ring Tools",
   "short_name": "X-Ring Tools",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Autofills NICS background check forms with buyer data from FastBound.",
   "minimum_chrome_version": "111",
 

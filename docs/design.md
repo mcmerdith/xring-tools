@@ -488,4 +488,8 @@ settings are on a separate options page (below).
    and whether a sign-in page gets in the way).
 3. Whether a new search can start in a NICS tab without a page load. Either way is handled (a
    Job is asked for whenever a new search form shows), but it has not been watched live.
-4. "Check NTN Status" page: out of scope for v1.
+4. "Check NTN Status" page: out of scope for 1.0. That page can show a check started on another
+   machine or after its Job expired, so there may be no Job to tie it to. FastBound's API has
+   no NTN and returns no 4473 ID, so it can't supply the link. The planned approach is to ask
+   the open 4473 tabs for their Q27.b and write Q27.c to the one whose NTN matches. It needs a
+   capture of the page with a retrieved status before it can be built.
