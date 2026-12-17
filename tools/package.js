@@ -2,29 +2,28 @@
 /**
  * Build the Chrome Web Store upload: dist/xring-tools-<version>.zip
  *
- * Includes ONLY manifest.json, icons/ and src/. Never reference/ (buyer data and FastBound's
- * code), tests, docs, tools or node_modules.
+ * Zips the contents of build/ (the output of tools/build.js) and nothing else. Never
+ * reference/ (buyer data and FastBound's code), sources, tests, docs, tools or node_modules.
  *
  * Checks before writing:
  *   - every file the manifest points to is in the package;
  *   - every <script src> / <link href> in packaged HTML resolves;
  *   - every packaged .js parses (node --check);
+ *   - no TypeScript source slipped in;
  *   - the version hasn't been packaged before (the Web Store needs a higher version for
  *     every upload). Use --force to overwrite an existing zip of the same version.
  *
- * Usage: npm run package          (runs the tests first)
- *        node tools/package.js [--force]
+ * Usage: npm run package          (builds and runs the tests first)
+ *        node tools/package.js [--force]     (expects an up-to-date build/)
  */
-"use strict";
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
+import { execFileSync } from "node:child_process";
 
-const fs = require("node:fs");
-const path = require("node:path");
-const zlib = require("node:zlib");
-const { execFileSync } = require("node:child_process");
-
-const ROOT = path.join(__dirname, "..");
+const ROOT = path.join(import.meta.dirname, "..");
+const BUILD = path.join(ROOT, "build");
 const DIST = path.join(ROOT, "dist");
-const INCLUDE = ["manifest.json", "icons", "src"];
 const force = process.argv.includes("--force");
 
 function fail(msg) {
@@ -32,13 +31,13 @@ function fail(msg) {
   process.exit(1);
 }
 
-/** All files under the INCLUDE roots, as forward-slash paths relative to ROOT. */
+/** All files under build/, as forward-slash paths relative to it. */
 function collect() {
+  if (!fs.existsSync(path.join(BUILD, "manifest.json"))) fail("build/ is missing or incomplete. Run: npm run build");
   const out = [];
   const walk = (rel) => {
-    const abs = path.join(ROOT, rel);
-    const st = fs.statSync(abs);
-    if (st.isDirectory()) {
+    const abs = path.join(BUILD, rel);
+    if (fs.statSync(abs).isDirectory()) {
       for (const name of fs.readdirSync(abs).sort()) {
         if (name.startsWith(".")) continue; // .DS_Store, editor droppings
         walk(rel ? `${rel}/${name}` : name);
@@ -47,10 +46,7 @@ function collect() {
       out.push(rel);
     }
   };
-  for (const r of INCLUDE) {
-    if (!fs.existsSync(path.join(ROOT, r))) fail(`missing ${r}`);
-    walk(r);
-  }
+  walk("");
   return out;
 }
 
@@ -76,30 +72,19 @@ function check(files, m) {
 
   for (const ref of manifestRefs(m)) if (!have.has(ref)) problems.push(`manifest → ${ref} not in package`);
 
-  // The service worker's importScripts paths are relative to its own location.
-  const swPath = m.background && m.background.service_worker;
-  if (swPath) {
-    const sw = fs.readFileSync(path.join(ROOT, swPath), "utf8");
-    const m2 = /importScripts\(([^)]*)\)/.exec(sw);
-    if (m2) {
-      for (const [, p] of m2[1].matchAll(/["']([^"']+)["']/g)) {
-        const rel = path.posix.normalize(path.posix.join(path.posix.dirname(swPath), p));
-        if (!have.has(rel)) problems.push(`${swPath} importScripts → ${rel} not in package`);
-      }
-    }
-  }
-
   for (const f of files.filter((f) => f.endsWith(".html"))) {
-    const html = fs.readFileSync(path.join(ROOT, f), "utf8");
+    const html = fs.readFileSync(path.join(BUILD, f), "utf8");
     for (const [, p] of html.matchAll(/(?:src|href)="([^"#:]+)"/g)) {
       const rel = path.posix.normalize(path.posix.join(path.posix.dirname(f), p));
       if (!have.has(rel)) problems.push(`${f} → ${rel} not in package`);
     }
   }
 
+  for (const f of files.filter((f) => f.endsWith(".ts"))) problems.push(`${f}: TypeScript source in the package`);
+
   for (const f of files.filter((f) => f.endsWith(".js"))) {
     try {
-      execFileSync(process.execPath, ["--check", path.join(ROOT, f)], { stdio: "pipe" });
+      execFileSync(process.execPath, ["--check", path.join(BUILD, f)], { stdio: "pipe" });
     } catch (e) {
       problems.push(`${f}: syntax error\n${String(e.stderr || e.message).trim()}`);
     }
@@ -174,19 +159,18 @@ function zip(entries) {
 
 // ---------------------------------------------------------------------------
 
-const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
-if (!/^\d+(\.\d+){0,3}$/.test(manifest.version || "")) fail(`bad manifest version "${manifest.version}"`);
-
 const files = collect();
+const manifest = JSON.parse(fs.readFileSync(path.join(BUILD, "manifest.json"), "utf8"));
+if (!/^\d+(\.\d+){0,3}$/.test(manifest.version || "")) fail(`bad manifest version "${manifest.version}"`);
 check(files, manifest);
 
 fs.mkdirSync(DIST, { recursive: true });
 const out = path.join(DIST, `xring-tools-${manifest.version}.zip`);
 if (fs.existsSync(out) && !force) {
-  fail(`${path.relative(ROOT, out)} already exists. Bump "version" in manifest.json (the Web Store requires a higher version for every upload), or use --force to rebuild it.`);
+  fail(`${path.relative(ROOT, out)} already exists. Bump "version" in src/manifest.json (the Web Store requires a higher version for every upload), or use --force to rebuild it.`);
 }
 
-const buf = zip(files.map((name) => ({ name, data: fs.readFileSync(path.join(ROOT, name)) })));
+const buf = zip(files.map((name) => ({ name, data: fs.readFileSync(path.join(BUILD, name)) })));
 fs.writeFileSync(out, buf);
 console.log(`package: ${path.relative(ROOT, out)} (${files.length} files, ${(buf.length / 1024).toFixed(1)} KB)`);
 for (const f of files) console.log(`  ${f}`);

@@ -1,15 +1,13 @@
 // Service worker: job store, who may ask for what, and the Q27 write-back decisions.
-// Runs src/background/service-worker.js in a vm context with a fake chrome API.
-"use strict";
+// Runs the built service worker bundle in a vm context with a fake chrome API (npm test builds first).
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const vm = require("node:vm");
-
-const ROOT = path.join(__dirname, "..");
-const SW = "src/background/service-worker.js";
+const ROOT = path.join(import.meta.dirname, "..");
+const SW = "build/background/service-worker.js";
 const EXT = "test-ext";
 const FORM_URL = "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/abc-123";
 const NICS_URL = "https://www.cjis.gov/nics/PRServletSSO/app/x/!ECheckPortal_TabThread_1";
@@ -68,9 +66,7 @@ function boot() {
   };
 
   const ctx = vm.createContext({ chrome, console: { log() {}, warn() {} }, crypto: globalThis.crypto, setTimeout });
-  const run = (file) => vm.runInContext(fs.readFileSync(path.join(ROOT, file), "utf8"), ctx, { filename: file });
-  ctx.importScripts = (...files) => files.forEach((f) => run(path.posix.join(path.posix.dirname(SW), f)));
-  run(SW);
+  vm.runInContext(fs.readFileSync(path.join(ROOT, SW), "utf8"), ctx, { filename: SW });
 
   /** Send a runtime message as a tab (or as the popup when `tab` is omitted). */
   env.send = (msg, tab, id = EXT) =>

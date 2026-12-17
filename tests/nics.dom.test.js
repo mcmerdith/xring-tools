@@ -1,27 +1,21 @@
 // DOM tests: run the NICS content script against saved NICS pages in reference/ (gitignored).
 // Pega itself doesn't run here, so autocomplete and server refreshes are not exercised;
 // these tests cover page detection, selectors, plain-field filling and order of operations.
-"use strict";
+// Runs the built bundle (npm test builds first), which exposes XRT.NicsFill and XRT.Nics.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { JSDOM } from "jsdom";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { JSDOM } = require("jsdom");
+import * as Buyer from "../src/shared/buyer.ts";
 
-require("../src/shared/xrt.js");
-const Buyer = require("../src/shared/buyer.js");
-
-const ROOT = path.join(__dirname, "..");
+const ROOT = path.join(import.meta.dirname, "..");
+const SCRIPT = path.join(ROOT, "build", "content", "nics.js");
 const REF = path.join(ROOT, "reference");
 const cap = (name) => path.join(REF, `E-Check - Submit Search Request${name}.html`);
 const PAYLOAD = path.join(REF, "formData.dataJson.json");
 const have = (...files) => files.every((f) => fs.existsSync(f));
-
-// Same files, same order, as the manifest's NICS content_scripts entry.
-const SCRIPTS = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8")).content_scripts.find((c) =>
-  c.js.includes("src/content/nics.js")
-).js;
 
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
@@ -66,18 +60,16 @@ function load(file, { job = null, settings = {}, setup } = {}) {
   };
   window.scrollTo = () => {}; // jsdom: "not implemented"
   if (setup) setup(window);
-  for (const f of SCRIPTS) {
-    window.eval(fs.readFileSync(path.join(ROOT, f), "utf8"));
-    if (f.endsWith("nics-fill.js")) {
-      Object.assign(window.XRT.NicsFill.config, {
-        idleMin: 1,
-        idleSettle: 1,
-        idleTimeout: 500,
-        autocompleteTimeout: 50,
-        appearTimeout: 50,
-      });
-    }
-  }
+  // The bundle is strict code, so its `var XRT` stays inside the eval: hand it to the window.
+  window.eval(`${fs.readFileSync(SCRIPT, "utf8")}\n;globalThis.XRT = XRT;`);
+  // Short waits (the script's first action is asynchronous, so this is in time).
+  Object.assign(window.XRT.NicsFill.config, {
+    idleMin: 1,
+    idleSettle: 1,
+    idleTimeout: 500,
+    autocompleteTimeout: 50,
+    appearTimeout: 50,
+  });
   return { window, doc: window.document, sent, sw };
 }
 

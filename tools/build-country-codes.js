@@ -1,13 +1,11 @@
-// Generates src/shared/country-codes.js from the FBI/NICS country code CSV.
+// Generates src/shared/country-codes.ts from the FBI/NICS country code CSV.
 // Usage: node tools/build-country-codes.js [path/to/nics-country-codes.csv]
-"use strict";
+import fs from "node:fs";
+import path from "node:path";
 
-const fs = require("node:fs");
-const path = require("node:path");
-
-const ROOT = path.join(__dirname, "..");
+const ROOT = path.join(import.meta.dirname, "..");
 const src = process.argv[2] || path.join(ROOT, "reference", "nics-country-codes-01.csv");
-const out = path.join(ROOT, "src", "shared", "country-codes.js");
+const out = path.join(ROOT, "src", "shared", "country-codes.ts");
 
 const rows = fs
   .readFileSync(src, "utf8")
@@ -25,7 +23,7 @@ for (const [name, code] of rows) {
   if (!name || !/^[A-Z0-9]{2}$/.test(code)) throw new Error(`Bad row: ${name},${code}`);
 }
 
-const body = rows.map(([n, c]) => `    [${JSON.stringify(n)}, ${JSON.stringify(c)}],`).join("\n");
+const body = rows.map(([n, c]) => `  [${JSON.stringify(n)}, ${JSON.stringify(c)}],`).join("\n");
 
 fs.writeFileSync(
   out,
@@ -36,40 +34,30 @@ fs.writeFileSync(
  * Used as a fallback/validation table. The primary method is picking the matching row in
  * NICS's own autocomplete popup.
  */
-(function (root) {
-  "use strict";
 
-  const XRT = (root.XRT = root.XRT || {});
-
-  const TABLE = [
+const TABLE: readonly (readonly [name: string, code: string])[] = [
 ${body}
-  ];
+];
 
-  /** Uppercase, letters/digits/spaces only, collapsed. */
-  function norm(s) {
-    return String(s || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\\s+/g, " ").trim();
-  }
+/** Uppercase, letters/digits/spaces only, collapsed. */
+export function norm(s: unknown): string {
+  return String(s || "").toUpperCase().replace(/[^A-Z0-9 ]/g, " ").replace(/\\s+/g, " ").trim();
+}
 
-  const byName = new Map(TABLE.map(([n, c]) => [norm(n), c]));
-  const byCode = new Map(TABLE.map(([n, c]) => [c, n]));
+const byName = new Map(TABLE.map(([n, c]) => [norm(n), c]));
+const byCode = new Map(TABLE.map(([n, c]) => [c, n]));
 
-  XRT.CountryCodes = {
-    norm,
-    /** Country name → NICS code, or null. */
-    codeFor(name) {
-      return byName.get(norm(name)) || null;
-    },
-    /** NICS code → country name, or null. */
-    nameFor(code) {
-      return byCode.get(String(code || "").toUpperCase()) || null;
-    },
-    count: TABLE.length,
-  };
+/** Country name → NICS code, or null. */
+export function codeFor(name: unknown): string | null {
+  return byName.get(norm(name)) ?? null;
+}
 
-  if (typeof module !== "undefined" && module.exports) {
-    module.exports = XRT.CountryCodes;
-  }
-})(typeof globalThis !== "undefined" ? globalThis : self);
+/** NICS code → country name, or null. */
+export function nameFor(code: unknown): string | null {
+  return byCode.get(String(code || "").toUpperCase()) ?? null;
+}
+
+export const count = TABLE.length;
 `
 );
 

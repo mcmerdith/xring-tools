@@ -1,10 +1,7 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-
-require("../src/shared/xrt.js");
-const S = require("../src/shared/nics-status.js");
+import * as S from "../src/shared/nics-status.ts";
 
 test("normalize handles text and CSS class forms", () => {
   assert.equal(S.normalize("Submitted to State"), "submittedtostate");

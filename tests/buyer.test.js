@@ -1,11 +1,8 @@
-// Run: node --test tests/
-"use strict";
+// Run: npm test
+import test from "node:test";
+import assert from "node:assert/strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-
-require("../src/shared/xrt.js");
-const Buyer = require("../src/shared/buyer.js");
+import * as Buyer from "../src/shared/buyer.ts";
 
 // Synthetic payload modeled on FastBound's v2 format (fake data).
 function field(id, { value = null, checked = null, fireEvents = null } = {}) {

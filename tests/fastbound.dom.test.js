@@ -1,14 +1,13 @@
-﻿// DOM test: runs src/content/fastbound.js against the saved 4473 page in reference/ (gitignored).
-// Skips when the capture isn't present.
-"use strict";
+﻿// DOM test: runs the built FastBound content script against the saved 4473 page in reference/
+// (gitignored). Skips when the capture isn't present. npm test builds first.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { JSDOM } from "jsdom";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { JSDOM } = require("jsdom");
-
-const ROOT = path.join(__dirname, "..");
+const ROOT = path.join(import.meta.dirname, "..");
+const SCRIPT = path.join(ROOT, "build", "content", "fastbound.js");
 const CAPTURE = path.join(ROOT, "reference", "Edit 4473 - FastBound.html");
 const PAYLOAD = path.join(ROOT, "reference", "formData.dataJson.json");
 const FORM_URL = "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001";
@@ -45,12 +44,7 @@ function load() {
     return realPost(data, origin);
   };
 
-  // Same order as the manifest's FastBound content_scripts entry.
-  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "manifest.json"), "utf8"));
-  const scripts = manifest.content_scripts.find((c) => c.js.includes("src/content/fastbound.js")).js;
-  for (const f of scripts) {
-    window.eval(fs.readFileSync(path.join(ROOT, f), "utf8"));
-  }
+  window.eval(fs.readFileSync(SCRIPT, "utf8"));
 
   const callListener = (msg) =>
     new Promise((resolve) => listener(msg, { id: "test-ext" }, resolve));
@@ -157,7 +151,11 @@ test("Q27 write-back asks on the page before replacing a different value", { ski
   const { window, callListener, confirms } = load();
   const doc = window.document;
   const ntn = doc.getElementById("Q27B_NicsStateTransactionNumber");
-  const asks = () => [...doc.getElementById("xrt-banner-host").shadowRoot.querySelectorAll(".box.ask")];
+  // The questions are shown in a modal (its host is removed once all are answered).
+  const asks = () => {
+    const host = doc.getElementById("xrt-modal-host");
+    return host ? [...host.shadowRoot.querySelectorAll(".ask")] : [];
+  };
   const click = (box, label) => [...box.querySelectorAll("button")].find((b) => b.textContent === label).click();
   const write = (value) => callListener({ type: "xrt/q27/write", formUrl: FORM_URL, ntn: value });
 

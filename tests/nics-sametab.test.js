@@ -1,13 +1,12 @@
-// nics-sametab.js: NICS "create work in new tab" opens in the same tab unless Ctrl/Shift/Cmd is held.
-"use strict";
+// nics-sametab: NICS "create work in new tab" opens in the same tab unless Ctrl/Shift/Cmd is held.
+// Runs the built bundle (npm test builds first).
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { JSDOM, VirtualConsole } from "jsdom";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const { JSDOM, VirtualConsole } = require("jsdom");
-
-const SCRIPT = fs.readFileSync(path.join(__dirname, "..", "src", "content", "nics-sametab.js"), "utf8");
+const SCRIPT = fs.readFileSync(path.join(import.meta.dirname, "..", "build", "content", "nics-sametab.js"), "utf8");
 const BASE = "https://www.cjis.gov/nics/PRServletSSO/app/NICSECheckCosmos/x/!ECheckPortal_TabThread_1";
 const CREATE = `${BASE}?pyActivity=x&actionName=nicsCreateWork&className=FBI-FW-NICSFW-Work-InitiateSearch-ECheck&ruleName=pyStartCase&insHandle=undefined`;
 
@@ -28,7 +27,7 @@ function setup() {
     return null;
   };
   window.eval(SCRIPT);
-  window.document.documentElement.setAttribute("data-xrt-same-tab", "on"); // what nics.js does
+  window.document.documentElement.setAttribute("data-xrt-same-tab", "on"); // what nics.ts does
   const click = (init = {}) => {
     const b = window.document.getElementById("b");
     b.addEventListener("click", () => window.open(CREATE), { once: true });

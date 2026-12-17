@@ -23,11 +23,23 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 - No step 4 in practice. NICS numbers the steps internally as 1, 2, 3, 5.
 - Country names → FBI/NCIC 2-letter codes (not ISO; e.g. Albania = `AA`).
 
+## Source layout and build
+
+- The source is TypeScript ES modules in `src/` (`shared/`, `content/`, `background/`,
+  `popup/`, `options/`), plus `src/manifest.json` and the HTML/CSS.
+- `npm run build` (`tools/build.js`, esbuild) bundles each entry point into one classic script
+  and copies the static files into `build/`. **Load unpacked from `build/`**, and rebuild +
+  reload the extension after every change. `build/` is not committed.
+- `npm run typecheck` (`tsc --noEmit`, strict), `npm run lint`, `npm test` (builds first: the
+  DOM and service-worker tests run the built bundles), `npm run check` (all three).
+- `npm run package` zips `build/` into `dist/` for the Web Store.
+- Message shapes and the Job/buyer types are in `src/shared/types.ts`.
+
 ## Flow
 
 ```
 4473 tab  (cloud.fastbound.com/<acct>/Form4473s/R4/Edit/<uuid>)
-  content/fastbound.js
+  content/fastbound.ts
    ├─ handshake: post {fastBound:{extension:{installed:true, manifest}}}
    ├─ user clicks "NICS Web" → page posts SendBuyerDataToExtension
    ├─ validate + parse payload; scrape Q20 (ARN) and Q10 (residence) from DOM
@@ -36,7 +48,7 @@ service worker
    ├─ Job → chrome.storage.session (RAM only); remember 4473 tabId
    └─ open NICS tab (https://www.cjis.gov/nics/PRServletSSO)
 NICS tab  (www.cjis.gov/nics/...!ECheckPortal_TabThread_<n>)
-  content/nics.js
+  content/nics.ts
    ├─ request Job from SW
    ├─ detect page: step 1/2/3/Verify, or Result page
    ├─ step: confirm with the SW that the Job is still the active one, then fill in stacked
@@ -127,8 +139,9 @@ FastBound sends `NMN` as the middle-name text.
 | 27.b | `#Q27B_NicsStateTransactionNumber` (textarea) | value → `input`, `change` |
 | 27.c | `input[name=Q27C_NicsResponse][value=Proceed\|Delayed\|Denied\|Cancelled]` | `.click()` |
 
-- Don't overwrite a non-empty Q27 value. Report it as `pending` and show an on-page question
-  (`UI.ask`) with both values and Replace / Keep buttons; it stays until answered. No
+- Don't overwrite a non-empty Q27 value. Report it as `pending` and show a modal on the 4473
+  (`UI.ask`: dimmed page, centered dialog) with both values and Replace / Keep buttons. It
+  can't be dismissed without answering; several questions stack in the one dialog. No
   `window.confirm()`: the 4473 tab is in the background when results arrive, and Chrome
   suppresses dialogs there.
 - No autosave. The user clicks **Save**, which also runs the duplicate-NTN check.
@@ -180,7 +193,7 @@ Things that need a previous round trip come in a later burst:
 **Places are written directly as codes**, with no search popup. State, POB and Country store
 only the 2-letter code, so the code goes into the visible input plus its hidden twin. Codes are
 resolved locally: an existing 2-letter value is used as it is, and anything longer is a country
-name looked up in `country-codes.js` (FBI table). FastBound sends states as 2-letter codes and
+name looked up in `country-codes.ts` (FBI table). FastBound sends states as 2-letter codes and
 countries as full names, so state names are never looked up ("GEORGIA" is the country, `GD`).
 State of Residence takes a 2-letter code only. Unresolvable names, or a direct write that
 doesn't stick, fall back to the autocomplete popup.
@@ -318,7 +331,7 @@ those too on a final status.
   - 4473: `<name> - 4473`, using the text of the contact link
     `a[href*='/Contacts/Edit/'][href*='form4473Id=']`, or the payload name if that link is missing.
   - NICS E-Check: `<name> - E-Check` (`Buyer.displayName`) on step and result pages of the active job.
-- **Same-tab NICS actions** (`content/nics-sametab.js`, MAIN world, `document_start`):
+- **Same-tab NICS actions** (`content/nics-sametab.ts`, MAIN world, `document_start`):
   - NICS's menu actions call `pega.desktop.infinity.nicsCreateWorkInNewTab`, which does
     `window.open(<url>&actionName=nicsCreateWork...)`. These are Submit a Search, Check NTN
     Status, NTN History and the SG query.
@@ -327,7 +340,7 @@ those too on a final status.
   - Ctrl, Shift or Cmd (or a middle click) within 1.5 s before the call keeps the new tab.
   - Every other `window.open` call is passed through unchanged.
   - The `nicsSameTab` setting reaches the page as `<html data-xrt-same-tab="on|off">`, set by
-    `nics.js`; the MAIN world can't read extension storage. Anything but `on` (including
+    `nics.ts`; the MAIN world can't read extension storage. Anything but `on` (including
     "not set yet") means off.
 - **New search in the same tab:** once this buyer's search reaches the result page
   (`job.submitted`), a search form that appears afterwards is a new search and is not filled.
@@ -340,9 +353,9 @@ settings are on a separate options page (below).
 - **Status:** buyer name, NICS progress (step n/4 and filling / filled / needs attention, then
   the result status), NTN, which Q27 fields have been written, and the job's expiry. Buttons to
   focus the NICS or 4473 tab, and "Cancel check" (two clicks) → `JOB_CLEAR`.
-- Progress comes from `nics.js` via `NICS_PROGRESS` `{step, state, problems}` (no buyer data);
+- Progress comes from `nics.ts` via `NICS_PROGRESS` `{step, state, problems}` (no buyer data);
   the SW keeps it on the job. The popup listens to `storage.session` changes for live updates.
-- **Feature flags** (`src/shared/settings.js`): stored in `chrome.storage.local`. They aren't
+- **Feature flags** (`src/shared/settings.ts`): stored in `chrome.storage.local`. They aren't
   form data, so they may persist. Unknown keys and non-booleans are dropped on load.
   - `autoContinue` (default off): after a step fills with no `failed`/`manual` items, wait for
     idle and click the button whose text is exactly "Continue". Continue and Finish share
@@ -362,7 +375,9 @@ settings are on a separate options page (below).
 
 ## Manifest
 
-- Content scripts: `fastbound.js` on `.../Form4473s/R4/Edit/*`; `nics.js` on `www.cjis.gov/nics/*` (top frame).
+- `src/manifest.json`; its paths are relative to `build/`.
+- Content scripts: `fastbound.js` on `.../Form4473s/R4/Edit/*`; `nics.js` on `www.cjis.gov/nics/*` (top frame);
+  `nics-sametab.js` in the MAIN world at `document_start`.
 - Permissions: `storage`, `alarms`. Hosts: `cloud.fastbound.com`, `www.cjis.gov/nics`.
 
 ## Open questions

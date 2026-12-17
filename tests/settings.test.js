@@ -1,10 +1,7 @@
-"use strict";
+import test from "node:test";
+import assert from "node:assert/strict";
 
-const test = require("node:test");
-const assert = require("node:assert/strict");
-
-require("../src/shared/xrt.js");
-const Settings = require("../src/shared/settings.js");
+import * as Settings from "../src/shared/settings.ts";
 
 test("defaults: auto-continue and Dev Mode off, same-tab on", () => {
   assert.deepEqual({ ...Settings.DEFAULTS }, { autoContinue: false, nicsSameTab: true, devMode: false });
