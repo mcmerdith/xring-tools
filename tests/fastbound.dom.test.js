@@ -1,5 +1,5 @@
-﻿// DOM test: runs the built FastBound content script against the saved 4473 page in reference/
-// (gitignored). Skips when the capture isn't present. pnpm test builds first.
+// DOM test: runs the built FastBound content script against the stand-in 4473 page in tests/fixtures/
+// (made-up data). pnpm test builds first.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -8,10 +8,9 @@ import { JSDOM } from "jsdom";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SCRIPT = path.join(ROOT, "build", "content", "fastbound.js");
-const CAPTURE = path.join(ROOT, "reference", "Edit 4473 - FastBound.html");
-const PAYLOAD = path.join(ROOT, "reference", "formData.dataJson.json");
+const CAPTURE = path.join(import.meta.dirname, "fixtures", "form-4473.html");
+const PAYLOAD = path.join(import.meta.dirname, "fixtures", "buyer-payload.json");
 const FORM_URL = "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001";
-const haveCapture = fs.existsSync(CAPTURE) && fs.existsSync(PAYLOAD);
 
 function load() {
   const html = fs.readFileSync(CAPTURE, "utf8");
@@ -90,7 +89,7 @@ const plain = (o) => JSON.parse(JSON.stringify(o));
 
 const tick = () => new Promise((r) => setTimeout(r, 20));
 
-test("handshake announces installed + version to the page origin", { skip: !haveCapture }, () => {
+test("handshake announces installed + version to the page origin", () => {
   const { posted } = load();
   const hs = posted.find((p) => p.data && p.data.fastBound);
   assert.ok(hs, "handshake posted");
@@ -99,7 +98,7 @@ test("handshake announces installed + version to the page origin", { skip: !have
   assert.equal(hs.origin, "https://cloud.fastbound.com");
 });
 
-test("tab title is '<buyer> - 4473' and stays after the page rewrites it", { skip: !haveCapture }, async () => {
+test("tab title is '<buyer> - 4473' and stays after the page rewrites it", async () => {
   const { window } = load();
   assert.equal(window.document.title, "Test E Tester IV - 4473");
   window.document.title = "Edit 4473 - FastBound";
@@ -107,7 +106,7 @@ test("tab title is '<buyer> - 4473' and stays after the page rewrites it", { ski
   assert.equal(window.document.title, "Test E Tester IV - 4473");
 });
 
-test("buyer data + scraped Q10/Q20 are sent to the service worker", { skip: !haveCapture }, async () => {
+test("buyer data + scraped Q10/Q20 are sent to the service worker", async () => {
   const { window, sent } = load();
   postBuyerData(window, JSON.parse(fs.readFileSync(PAYLOAD, "utf8")));
   await tick();
@@ -128,7 +127,7 @@ test("buyer data + scraped Q10/Q20 are sent to the service worker", { skip: !hav
   assert.deepEqual(plain(m.warnings), []);
 });
 
-test("a check already in progress for this 4473: ask before restarting it", { skip: !haveCapture }, async () => {
+test("a check already in progress for this 4473: ask before restarting it", async () => {
   const payload = JSON.parse(fs.readFileSync(PAYLOAD, "utf8"));
   const button = (window, label) => [...modalQuestions(window)[0].querySelectorAll("button")].find((b) => b.textContent === label);
   const inProgress = (m) =>
@@ -169,7 +168,7 @@ test("a check already in progress for this 4473: ask before restarting it", { sk
   }
 });
 
-test("a check already submitted for this 4473, or too many checks: refused with the reason", { skip: !haveCapture }, async () => {
+test("a check already submitted for this 4473, or too many checks: refused with the reason", async () => {
   const payload = JSON.parse(fs.readFileSync(PAYLOAD, "utf8"));
   for (const [code, error] of [
     ["submitted", "A NICS check has already been submitted for this 4473. To run another, cancel it in the X-Ring Tools popup first."],
@@ -185,7 +184,7 @@ test("a check already submitted for this 4473, or too many checks: refused with 
   }
 });
 
-test("messages from other origins/sources are ignored",{ skip: !haveCapture }, async () => {
+test("messages from other origins/sources are ignored",async () => {
   const { window, sent } = load();
   const msg = {
     extensionType: "FastBound.Autofill",
@@ -198,7 +197,7 @@ test("messages from other origins/sources are ignored",{ skip: !haveCapture }, a
   assert.equal(sent.length, 0);
 });
 
-test("Q27 write-back fills a/b/c and fires page events", { skip: !haveCapture }, async () => {
+test("Q27 write-back fills a/b/c and fires page events", async () => {
   const { window, callListener, confirms } = load();
   const doc = window.document;
   const changes = [];
@@ -227,7 +226,7 @@ test("Q27 write-back fills a/b/c and fires page events", { skip: !haveCapture },
 
 });
 
-test("Q27 write-back asks on the page before replacing a different value", { skip: !haveCapture }, async () => {
+test("Q27 write-back asks on the page before replacing a different value", async () => {
   const { window, callListener, confirms } = load();
   const doc = window.document;
   const ntn = doc.getElementById("Q27B_NicsStateTransactionNumber");
@@ -272,7 +271,7 @@ test("Q27 write-back asks on the page before replacing a different value", { ski
   assert.equal(doc.getElementById("Q27C_NicsResponseDenied").checked, true);
 });
 
-test("Q27 write-back refuses a different 4473", { skip: !haveCapture }, async () => {
+test("Q27 write-back refuses a different 4473", async () => {
   const { callListener } = load();
   const res = await callListener({
     type: "xrt/q27/write",
@@ -283,7 +282,7 @@ test("Q27 write-back refuses a different 4473", { skip: !haveCapture }, async ()
   assert.equal(res.code, "wrong-form"); // tells the service worker to look for the 4473 elsewhere
 });
 
-test("the 4473 asks for what is waiting for it when it loads", { skip: !haveCapture }, async () => {
+test("the 4473 asks for what is waiting for it when it loads", async () => {
   const { ready } = load();
   await tick();
   assert.deepEqual(plain(ready), [{ type: "xrt/form/ready", formUrl: FORM_URL }]);
@@ -292,7 +291,7 @@ test("the 4473 asks for what is waiting for it when it loads", { skip: !haveCapt
 const click = (box, label) => [...box.querySelectorAll("button")].find((b) => b.textContent === label).click();
 const items = (box) => [...box.querySelectorAll(".item")].map((i) => i.querySelector(".line").textContent);
 
-test("conflicts from separate writes are shown together in one question", { skip: !haveCapture }, async () => {
+test("conflicts from separate writes are shown together in one question", async () => {
   const { window, callListener } = load();
   const doc = window.document;
   const asks = () => modalQuestions(window);
@@ -348,7 +347,7 @@ const statusResult = (extra = {}) => ({
   ...extra,
 });
 
-test("a Check NTN Status result on a blank Q27 asks whether it is the initial response or one after a delay", { skip: !haveCapture }, async () => {
+test("a Check NTN Status result on a blank Q27 asks whether it is the initial response or one after a delay", async () => {
   // Initial response: Q27.a, b and c.
   {
     const { window, callListener, settled } = load();
@@ -400,7 +399,7 @@ test("a Check NTN Status result on a blank Q27 asks whether it is the initial re
   }
 });
 
-test("with Q27.a-c filled and Q27.c Delayed, a Check NTN Status result goes straight to Q27.d", { skip: !haveCapture }, async () => {
+test("with Q27.a-c filled and Q27.c Delayed, a Check NTN Status result goes straight to Q27.d", async () => {
   const { window, callListener, settled } = load();
   const doc = window.document;
   await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, date: "12/16/2026", ntn: "ABC123XYZ", response: "Delayed" });
@@ -424,7 +423,7 @@ test("with Q27.a-c filled and Q27.c Delayed, a Check NTN Status result goes stra
   assert.match(modalQuestions(window)[0].textContent, /Q27\.d contains "Cancelled"\. NICS value: "Proceed"/);
 });
 
-test("with Q27 filled and Q27.c already this response, there is nothing to ask", { skip: !haveCapture }, async () => {
+test("with Q27 filled and Q27.c already this response, there is nothing to ask", async () => {
   const { window, callListener } = load();
   await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, date: "12/16/2026", ntn: "ABC123XYZ", response: "Proceed" });
   const res = await callListener(statusResult());
@@ -432,7 +431,7 @@ test("with Q27 filled and Q27.c already this response, there is nothing to ask",
   assert.equal(modalQuestions(window).length, 0);
 });
 
-test("Q27.c holding another final response gets a warning, and the user's choice replaces it", { skip: !haveCapture }, async () => {
+test("Q27.c holding another final response gets a warning, and the user's choice replaces it", async () => {
   const { window, callListener } = load();
   const doc = window.document;
   await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, date: "12/16/2026", ntn: "ABC123XYZ", response: "Denied" });
@@ -451,7 +450,7 @@ test("Q27.c holding another final response gets a warning, and the user's choice
   assert.equal(modalQuestions(window).length, 0, "no second question about Q27.c");
 });
 
-test("a result with no known 4473 is taken by NTN, offered by name, and refused otherwise", { skip: !haveCapture }, async () => {
+test("a result with no known 4473 is taken by NTN, offered by name, and refused otherwise", async () => {
   const unaddressed = (extra = {}) => statusResult({ formUrl: undefined, ...extra });
 
   // Another buyer's result: not this form's.

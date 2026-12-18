@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>E-Check Status Retrieval</title></head>
+<body>
+  <input type="hidden" name="Purpose" value="Perform">
+  <input type="hidden" name="TaskSectionReference" value="ECheckRetrieve">
+  <div data-node-id="ECheckRetrieve">
+    <div data-node-id="ECheckRetrieveInfo">
+      <select name="sort-columns">
+        <option disabled selected>Sort results by...</option>
+        <option value=".NTN">NTN</option>
+        <option value=".NameConcat">Subject name</option>
+        <option value=".pxCreateDateTime">Create date</option>
+        <option value="EcheckBradyTransferDate">Brady Transfer Date</option>
+        <option value=".NTNExpirationDate">Expiration Date</option>
+        <option value="ShowStatus">Status</option>
+      </select>
+      <table id="gridLayoutTable" role="grid">
+        <tbody id="gridTableBody">
+          <tr role="row">
+            <td role="rowheader" data-attribute-name="NTN">
+              <span>1A2BC3DEF</span>
+            </td>
+            <td role="gridcell" data-attribute-name="Subject name">
+              <span>TESTER, TEST EDWARD</span>
+            </td>
+            <td role="gridcell" data-attribute-name="Create date">
+              <span>Dec 17, 2026 6:46:44 PM</span>
+            </td>
+            <td role="gridcell" data-attribute-name="Brady Transfer Date">
+              <div data-node-id="EcheckBradyTransferDate">
+                <div>
+                  <div class="content-item content-field">
+                    <span>12/23/2026</span>
+                  </div>
+                </div>
+              </div>
+            </td>
+            <td role="gridcell" data-attribute-name="Expiration Date">
+              <span>1/16/2027 6:46 PM</span>
+            </td>
+            <td role="gridcell" data-attribute-name="Status">
+              <div data-node-id="ShowStatus">
+                <span>
+                  <div data-node-id="ShowDerivedNTNStatus">
+                    <div>
+                      <div class="content-item content-field ntn-status-researching">
+                        <span>Researching</span>
+                      </div>
+                    </div>
+                  </div>
+                </span>
+              </div>
+            </td>
+            <td role="gridcell" data-attribute-name="Status retrieval">
+              <div data-node-id="ECheckRetrieveInfoButton">
+                <div>
+                  <div class="content-item content-field">
+                    <span><button name="ECheckRetrieveInfoButton_1" type="button" disabled> Retrieve Status </button></span>
+                  </div>
+                </div>
+              </div>
+            </td>
+          </tr>
+          <tr role="row" style="display:none">
+            <td>No results</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <input type="hidden" name="Purpose" value="Perform">
+  <div style="display:none">
+    <input type="text">
+  </div>
+</body>
+</html>

@@ -1,4 +1,5 @@
-// DOM tests: run the NICS content script against saved NICS pages in reference/ (gitignored).
+// DOM tests: run the NICS content script against the stand-in NICS pages in tests/fixtures/
+// (the fields and structure of the real pages, cut down, with made-up data).
 // Pega itself doesn't run here, so autocomplete and server refreshes are not exercised;
 // these tests cover page detection, selectors, plain-field filling and order of operations.
 // Runs the built bundle (pnpm test builds first), which exposes XRT.NicsFill and XRT.Nics.
@@ -12,10 +13,10 @@ import * as Buyer from "../src/shared/buyer.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SCRIPT = path.join(ROOT, "build", "content", "nics.js");
-const REF = path.join(ROOT, "reference");
-const cap = (name) => path.join(REF, `E-Check - Submit Search Request${name}.html`);
-const PAYLOAD = path.join(REF, "formData.dataJson.json");
-const have = (...files) => files.every((f) => fs.existsSync(f));
+const FIXTURES = path.join(import.meta.dirname, "fixtures");
+/** A stand-in NICS page: subject, subject-nmn, race, race-citizen, additional, additional-citizen, verify, result-new, result-proceed, status-list. */
+const fixture = (name) => path.join(FIXTURES, `nics-${name}.html`);
+const PAYLOAD = path.join(FIXTURES, "buyer-payload.json");
 
 const plain = (o) => JSON.parse(JSON.stringify(o));
 
@@ -112,26 +113,26 @@ const val = (doc, sel) => {
 // ---------------------------------------------------------------------------
 
 const DETECT = [
-  ["", "subject"],
-  [" (P1 NMN)", "subject"],
-  [" (P2)", "race"],
-  [" (P2 US Citizen)", "race"],
-  [" (P3 With Q20)", "addinfo"],
-  [" (P3 US Citizen)", "addinfo"],
-  [" (P4)", "verify"],
-  [" (Status Page)", "result"],
-  [" (Status Page - Retrieved)", "result"],
+  ["subject", "subject"],
+  ["subject-nmn", "subject"],
+  ["race", "race"],
+  ["race-citizen", "race"],
+  ["additional", "addinfo"],
+  ["additional-citizen", "addinfo"],
+  ["verify", "verify"],
+  ["result-new", "result"],
+  ["result-proceed", "result"],
 ];
 
-for (const [suffix, expected] of DETECT) {
-  test(`detectPage: capture${suffix || " (P1)"} → ${expected}`, { skip: !have(cap(suffix)) }, () => {
-    const { window } = load(cap(suffix));
+for (const [name, expected] of DETECT) {
+  test(`detectPage: ${name} → ${expected}`, () => {
+    const { window } = load(fixture(name));
     const page = window.XRT.Nics.detectPage();
     assert.equal(page.kind === "step" ? page.step : page.kind, expected);
   });
 }
 
-test("needsServer classifies NICS fields from their Pega wiring", { skip: !have(cap(""), cap(" (P2)"), cap(" (P3 With Q20)")) }, () => {
+test("needsServer classifies NICS fields from their Pega wiring", () => {
   const check = (file, expectations) => {
     const { window } = load(file);
     const F = window.XRT.NicsFill;
@@ -141,7 +142,7 @@ test("needsServer classifies NICS fields from their Pega wiring", { skip: !have(
       assert.equal(F.needsServer(el), expected, sel);
     }
   };
-  check(cap(""), [
+  check(fixture("subject"), [
     ["input[name$='pHeightString']", true], // refresh thisSection + ResetHeight
     ["input[name$='pWeightString']", true],
     ["input[type=checkbox][name$='$pSearchRequest$pIOChecked']", true], // "." → span runs SetInitial
@@ -153,18 +154,18 @@ test("needsServer classifies NICS fields from their Pega wiring", { skip: !have(
     ["select[name$='GENDER_CODE']", false],
     ["input[type=text][name$='$pSSN']", false],
   ]);
-  check(cap(" (P2)"), [
+  check(fixture("race"), [
     ["input[type=checkbox][name$='$pRace$l2$pisChecked']", true], // refresh-when list
     ["select[name$='CITIZEN_STATUS_CODE']", true],
   ]);
-  check(cap(" (P3 With Q20)"), [
+  check(fixture("additional"), [
     ["select[name$='$pMiscNo$l1$pMNU_TYPE_CODE']", true],
     ["input[type=text][name$='$pMiscNo$l1$pMNU']", false],
   ]);
 });
 
-test("batch retries a client-only value that gets wiped after filling", { skip: !have(cap("")) }, async () => {
-  const { window } = load(cap(""));
+test("batch retries a client-only value that gets wiped after filling", async () => {
+  const { window } = load(fixture("subject"));
   const F = window.XRT.NicsFill;
   const doc = window.document;
   const sel = "input[type=text][name$='$pSSN']";
@@ -185,20 +186,20 @@ test("batch retries a client-only value that gets wiped after filling", { skip: 
   assert.equal(doc.querySelector(sel).value, "123456789");
 });
 
-test("readResult: New before retrieval, Proceed after", { skip: !have(cap(" (Status Page)"), cap(" (Status Page - Retrieved)")) }, () => {
-  const before = load(cap(" (Status Page)")).window.XRT.Nics.readResult();
+test("readResult: New before retrieval, Proceed after", () => {
+  const before = load(fixture("result-new")).window.XRT.Nics.readResult();
   assert.equal(before.status, "New");
   assert.ok(before.ntn, "NTN present on first render");
-  const after = load(cap(" (Status Page - Retrieved)")).window.XRT.Nics.readResult();
+  const after = load(fixture("result-proceed")).window.XRT.Nics.readResult();
   assert.equal(after.status, "Proceed");
   assert.equal(after.ntn, before.ntn);
   // The service worker refuses to write without both names.
   assert.ok(after.lastName && after.firstName, "buyer name readable on the result page");
 });
 
-test("a check cancelled or restarted between steps is not filled further, and the tab says so", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("a check cancelled or restarted between steps is not filled further, and the tab says so", async () => {
   for (const next of [null, { ...makeJob(), id: "j2" }]) {
-    const { window, doc, sw, sent } = load(cap(""), { job: makeJob() });
+    const { window, doc, sw, sent } = load(fixture("subject"), { job: makeJob() });
     await waitForFill(window, "Subject Data");
     sw.job = next; // the job is gone (or replaced) while the user reviews step 1...
 
@@ -220,7 +221,7 @@ function modalQuestions(window) {
   return host ? [...host.shadowRoot.querySelectorAll(".ask")] : [];
 }
 
-test("several checks waiting: the tab asks which buyer, and fills nothing until told", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("several checks waiting: the tab asks which buyer, and fills nothing until told", async () => {
   const other = makeJob();
   other.id = "j2";
   other.buyer.lastName = "Other";
@@ -233,7 +234,7 @@ test("several checks waiting: the tab asks which buyer, and fills nothing until 
 
   // Pick a buyer: that job is filled.
   {
-    const { window, doc, sw, sent } = load(cap(""));
+    const { window, doc, sw, sent } = load(fixture("subject"));
     sw.choices = choices;
     await new Promise((r) => setTimeout(r, 600));
     assert.equal(modalQuestions(window).length, 1);
@@ -257,7 +258,7 @@ test("several checks waiting: the tab asks which buyer, and fills nothing until 
 
   // Pick none: the form is left alone.
   {
-    const { window, doc, sw, sent } = load(cap(""));
+    const { window, doc, sw, sent } = load(fixture("subject"));
     sw.choices = choices;
     await new Promise((r) => setTimeout(r, 600));
     click(window, "None of them (fill manually)");
@@ -268,24 +269,24 @@ test("several checks waiting: the tab asks which buyer, and fills nothing until 
   }
 });
 
-test("a job is asked for only when a search form or result page shows", { skip: !have(cap(""), cap(" (Status Page)")) }, async () => {
+test("a job is asked for only when a search form or result page shows", async () => {
   const claims = (sent) => sent.filter((m) => m.type === "xrt/job/claim").map((m) => m.step);
 
-  const form = load(cap(""));
+  const form = load(fixture("subject"));
   await new Promise((r) => setTimeout(r, 800));
   assert.deepEqual(claims(form.sent), ["subject"], "once per form, not on every page change");
 
-  const result = load(cap(" (Status Page)"));
+  const result = load(fixture("result-new"));
   await new Promise((r) => setTimeout(r, 500));
   assert.deepEqual(claims(result.sent), ["result"]);
 
-  const other = load(cap(""), { setup: (w) => w.document.querySelector("input[name='TaskSectionReference']").remove() });
+  const other = load(fixture("subject"), { setup: (w) => w.document.querySelector("input[name='TaskSectionReference']").remove() });
   await new Promise((r) => setTimeout(r, 500));
   assert.deepEqual(claims(other.sent), [], "no search form: nothing is asked");
 });
 
-test("a result the service worker calls stale stops the tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
-  const { window, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+test("a result the service worker calls stale stops the tab", async () => {
+  const { window, sw } = load(fixture("result-proceed"), { job: makeJob() });
   sw.reply = { ok: false, stale: true, error: "No active background check." };
   sw.rowReply = { ok: true, state: "held", response: "Proceed", reopened: false };
   await new Promise((r) => setTimeout(r, 800));
@@ -293,16 +294,16 @@ test("a result the service worker calls stale stops the tab", { skip: !have(cap(
   assert.match(bannerText(window), /NICS result.*Proceed is held/);
 });
 
-test("a stale result page with no response in it leaves the notice up", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
-  const { window, sw } = load(cap(" (Status Page)"), { job: makeJob() });
+test("a stale result page with no response in it leaves the notice up", async () => {
+  const { window, sw } = load(fixture("result-new"), { job: makeJob() });
   sw.reply = { ok: false, stale: true, error: "No active background check." };
   sw.rowReply = { ok: true, state: "none" };
   await new Promise((r) => setTimeout(r, 800));
   assert.match(bannerText(window), /cancelled, expired or replaced/);
 });
 
-test("address modal opened by Retrieve Status (before Delayed) is filled from Q10", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
-  const { window, doc } = load(cap(" (Status Page)"), {
+test("address modal opened by Retrieve Status (before Delayed) is filled from Q10", async () => {
+  const { window, doc } = load(fixture("result-new"), {
     job: makeJob(),
     setup: (w) => Object.defineProperty(w.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 100 }),
   });
@@ -328,10 +329,10 @@ test("address modal opened by Retrieve Status (before Delayed) is filled from Q1
   );
 });
 
-test("Georgia is the country (GD), never the U.S. state", { skip: !have(cap(" (P2)"), PAYLOAD) }, async () => {
+test("Georgia is the country (GD), never the U.S. state", async () => {
   const job = makeJob();
   job.buyer.citizenshipCountry = "GEORGIA";
-  const { window, doc } = load(cap(" (P2)"), {
+  const { window, doc } = load(fixture("race"), {
     job,
     setup: (w) => Object.defineProperty(w.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 100 }),
   });
@@ -339,15 +340,15 @@ test("Georgia is the country (GD), never the U.S. state", { skip: !have(cap(" (P
   assert.equal(val(doc, "input[type=text][name$='$pCITIZEN_COUNTRY_CODE']"), "GD");
 });
 
-test("no active job → the script does nothing", { skip: !have(cap("")) }, async () => {
-  const { window, doc } = load(cap(""), { job: null });
+test("no active job → the script does nothing", async () => {
+  const { window, doc } = load(fixture("subject"), { job: null });
   await new Promise((r) => setTimeout(r, 500));
   assert.equal(bannerText(window), "");
   assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
 });
 
-test("Subject Data fills in order (IO middle name, FFL Yes, formats)", { skip: !have(cap(""), PAYLOAD) }, async () => {
-  const { window, doc } = load(cap(""), { job: makeJob() });
+test("Subject Data fills in order (IO middle name, FFL Yes, formats)", async () => {
+  const { window, doc } = load(fixture("subject"), { job: makeJob() });
   const banner = await waitForFill(window, "Subject Data");
 
   assert.equal(val(doc, "input[type=radio][name$='$pFFLVerification'][value='Yes']"), true);
@@ -371,25 +372,25 @@ test("Subject Data fills in order (IO middle name, FFL Yes, formats)", { skip: !
   assert.doesNotMatch(banner, /Place of birth|State of residence/);
 });
 
-test("E-Check tab title is '<buyer> - E-Check'", { skip: !have(cap(""), PAYLOAD) }, async () => {
-  const { window, doc } = load(cap(""), { job: makeJob() });
+test("E-Check tab title is '<buyer> - E-Check'", async () => {
+  const { window, doc } = load(fixture("subject"), { job: makeJob() });
   await waitForFill(window, "Subject Data");
   assert.equal(doc.title, "Test E Tester IV - E-Check");
 });
 
-test("a new search after this buyer's result is not filled with this buyer", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("a new search after this buyer's result is not filled with this buyer", async () => {
   const job = makeJob();
   job.submitted = true;
-  const { window, doc } = load(cap(""), { job });
+  const { window, doc } = load(fixture("subject"), { job });
   await new Promise((r) => setTimeout(r, 600));
   assert.equal(bannerText(window), "");
   assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), "");
   assert.notEqual(doc.title, "Test E Tester IV - E-Check");
 });
 
-test("same-tab setting is passed to the page script", { skip: !have(cap("")) }, async () => {
-  const on = load(cap(""));
-  const off = load(cap(""), { settings: { nicsSameTab: false } });
+test("same-tab setting is passed to the page script", async () => {
+  const on = load(fixture("subject"));
+  const off = load(fixture("subject"), { settings: { nicsSameTab: false } });
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(on.doc.documentElement.getAttribute("data-xrt-same-tab"), "on");
   assert.equal(off.doc.documentElement.getAttribute("data-xrt-same-tab"), "off");
@@ -400,19 +401,19 @@ const devStripText = (window) => {
   return host && host.shadowRoot ? host.shadowRoot.textContent : "";
 };
 
-test("Dev Mode: UPIN skipped (noted in the banner) and the warning strip shows", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("Dev Mode: UPIN skipped (noted in the banner) and the warning strip shows", async () => {
   const job = makeJob();
   assert.ok(job.buyer.upin, "test payload has a UPIN");
-  const { window, doc } = load(cap(""), { job, settings: { devMode: true } });
+  const { window, doc } = load(fixture("subject"), { job, settings: { devMode: true } });
   const banner = await waitForFill(window, "Subject Data");
   assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), "");
   assert.match(banner, /UPIN: not filled \(Dev Mode\)/);
   assert.match(devStripText(window), /DEV MODE/);
 });
 
-test("Dev Mode off: UPIN filled, no warning strip", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("Dev Mode off: UPIN filled, no warning strip", async () => {
   const job = makeJob();
-  const { window, doc } = load(cap(""), { job });
+  const { window, doc } = load(fixture("subject"), { job });
   await waitForFill(window, "Subject Data");
   assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), job.buyer.upin);
   assert.equal(devStripText(window), "");
@@ -440,7 +441,7 @@ async function settle(window, title, ms = 1500) {
   await new Promise((r) => setTimeout(r, ms));
 }
 
-test("auto-continue on: clicks Continue (never Finish) after a clean step", { skip: !have(cap(" (P3 US Citizen)"), PAYLOAD) }, async () => {
+test("auto-continue on: clicks Continue (never Finish) after a clean step", async () => {
   const clicks = [];
   const job = makeJob();
   job.buyer.citizenship = "C";
@@ -449,7 +450,7 @@ test("auto-continue on: clicks Continue (never Finish) after a clean step", { sk
     // Pega enables the number box after the type refresh; simulate that.
     for (const el of w.document.querySelectorAll("input[name$='$pMNU']")) el.disabled = false;
   };
-  const { window, sent } = load(cap(" (P3 US Citizen)"), { job, settings: { autoContinue: true }, setup });
+  const { window, sent } = load(fixture("additional-citizen"), { job, settings: { autoContinue: true }, setup });
   await settle(window, "Additional Info");
   assert.deepEqual(clicks.filter((c) => /continue|finish/i.test(c)), ["Continue"], bannerText(window));
   // Pega isn't running, so the page can't move on: the user is told.
@@ -457,35 +458,35 @@ test("auto-continue on: clicks Continue (never Finish) after a clean step", { sk
   assert.ok(sent.some((m) => m.type === "xrt/nics/progress" && m.step === "addinfo" && m.state === "filled"));
 });
 
-test("auto-continue off: no Continue click", { skip: !have(cap(" (P3 US Citizen)"), PAYLOAD) }, async () => {
+test("auto-continue off: no Continue click", async () => {
   const clicks = [];
   const job = makeJob();
   job.buyer.citizenship = "C";
-  const { window } = load(cap(" (P3 US Citizen)"), { job, setup: visibleAndRecordClicks(clicks) });
+  const { window } = load(fixture("additional-citizen"), { job, setup: visibleAndRecordClicks(clicks) });
   await settle(window, "Additional Info", 500);
   assert.deepEqual(clicks.filter((c) => /continue|finish/i.test(c)), []);
   assert.match(bannerText(window), /Review, then click Continue/);
 });
 
-test("auto-continue never continues past Verify", { skip: !have(cap(" (P4)"), PAYLOAD) }, async () => {
+test("auto-continue never continues past Verify", async () => {
   const clicks = [];
-  const { window } = load(cap(" (P4)"), { job: makeJob(), settings: { autoContinue: true }, setup: visibleAndRecordClicks(clicks) });
+  const { window } = load(fixture("verify"), { job: makeJob(), settings: { autoContinue: true }, setup: visibleAndRecordClicks(clicks) });
   await settle(window, "Verify", 500);
   assert.deepEqual(clicks.filter((c) => /continue|finish/i.test(c)), []);
 });
 
-test("auto-continue holds when a step needs attention", { skip: !have(cap(" (P3 US Citizen)"), PAYLOAD) }, async () => {
+test("auto-continue holds when a step needs attention", async () => {
   const clicks = [];
   const job = makeJob();
   job.buyer.citizenship = "C";
   job.buyer.id = null; // missing ID → manual entry
-  const { window } = load(cap(" (P3 US Citizen)"), { job, settings: { autoContinue: true }, setup: visibleAndRecordClicks(clicks) });
+  const { window } = load(fixture("additional-citizen"), { job, settings: { autoContinue: true }, setup: visibleAndRecordClicks(clicks) });
   await settle(window, "Additional Info", 500);
   assert.deepEqual(clicks.filter((c) => /continue|finish/i.test(c)), []);
   assert.match(bannerText(window), /need your attention/);
 });
 
-test("Subject Data: IO undone by a refresh is re-applied", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("Subject Data: IO undone by a refresh is re-applied", async () => {
   const ioSel = "input[type=checkbox][name$='$pSearchRequest$pIOChecked']";
   const setup = (window) => {
     // Simulate Pega: a refresh right after IO is ticked drops it (once).
@@ -496,23 +497,23 @@ test("Subject Data: IO undone by a refresh is re-applied", { skip: !have(cap("")
       setTimeout(() => (window.document.querySelector(ioSel).checked = false), 0);
     });
   };
-  const { window, doc } = load(cap(""), { job: makeJob(), setup });
+  const { window, doc } = load(fixture("subject"), { job: makeJob(), setup });
   await waitForFill(window, "Subject Data");
   assert.equal(val(doc, ioSel), true);
   assert.equal(val(doc, "input[type=text][name$='$pSubject$pMIDDLE_NAME']"), "E");
 });
 
-test("Subject Data NMN: ticks No Middle Name, doesn't type", { skip: !have(cap(""), PAYLOAD) }, async () => {
+test("Subject Data NMN: ticks No Middle Name, doesn't type", async () => {
   const job = makeJob();
   job.buyer.middle = { mode: "nmn", value: "NMN" };
-  const { window, doc } = load(cap(""), { job });
+  const { window, doc } = load(fixture("subject"), { job });
   await waitForFill(window, "Subject Data");
   assert.equal(val(doc, "input[type=checkbox][name$='$pSearchRequest$pNMNChecked']"), true);
   assert.equal(val(doc, "input[type=checkbox][name$='$pSearchRequest$pIOChecked']"), false);
 });
 
-test("Race and Ethnicity: ethnicity, races, citizenship", { skip: !have(cap(" (P2)"), PAYLOAD) }, async () => {
-  const { window, doc } = load(cap(" (P2)"), { job: makeJob() });
+test("Race and Ethnicity: ethnicity, races, citizenship", async () => {
+  const { window, doc } = load(fixture("race"), { job: makeJob() });
   await waitForFill(window, "Race and Ethnicity");
   assert.equal(val(doc, "input[type=radio][name$='isHispanicOrLatino'][value='false']"), true);
   assert.equal(val(doc, "input[type=checkbox][name$='$pRace$l2$pisChecked']"), true);
@@ -521,8 +522,8 @@ test("Race and Ethnicity: ethnicity, races, citizenship", { skip: !have(cap(" (P
   assert.equal(val(doc, "select[name$='CITIZEN_STATUS_CODE']"), "F");
 });
 
-test("Race and Ethnicity: country of citizenship written as FBI code", { skip: !have(cap(" (P2)"), PAYLOAD) }, async () => {
-  const { window, doc } = load(cap(" (P2)"), {
+test("Race and Ethnicity: country of citizenship written as FBI code", async () => {
+  const { window, doc } = load(fixture("race"), {
     job: makeJob(),
     // jsdom has no layout; make the country field count as visible.
     setup: (w) =>
@@ -538,7 +539,7 @@ test("Race and Ethnicity: country of citizenship written as FBI code", { skip: !
   assert.equal(val(doc, "select[name$='EXC_CODE']"), "X");
 });
 
-test("Additional Info (non-citizen): ARN in row 1, ID in row 2", { skip: !have(cap(" (P3 With Q20)"), PAYLOAD) }, async () => {
+test("Additional Info (non-citizen): ARN in row 1, ID in row 2", async () => {
   const setup = (window) => {
     // Simulate Pega: choosing an MNU type enables that row's number input.
     window.document.addEventListener("change", (e) => {
@@ -548,7 +549,7 @@ test("Additional Info (non-citizen): ARN in row 1, ID in row 2", { skip: !have(c
       if (num) num.disabled = false;
     });
   };
-  const { window, doc } = load(cap(" (P3 With Q20)"), { job: makeJob(), setup });
+  const { window, doc } = load(fixture("additional"), { job: makeJob(), setup });
   await waitForFill(window, "Additional Info");
   assert.equal(val(doc, "select[name$='$pMiscNo$l1$pMNU_TYPE_CODE']"), "AR");
   assert.equal(val(doc, "input[type=text][name$='$pMiscNo$l1$pMNU']"), "000111222");
@@ -557,11 +558,11 @@ test("Additional Info (non-citizen): ARN in row 1, ID in row 2", { skip: !have(c
   assert.equal(val(doc, "input[type=checkbox][name$='$pTransPurpose$l2$pisChecked']"), true);
 });
 
-test("Additional Info (citizen): ID in row 1", { skip: !have(cap(" (P3 US Citizen)"), PAYLOAD) }, async () => {
+test("Additional Info (citizen): ID in row 1", async () => {
   const job = makeJob();
   job.buyer.citizenship = "C";
   job.buyer.arn = null;
-  const { window, doc } = load(cap(" (P3 US Citizen)"), {
+  const { window, doc } = load(fixture("additional-citizen"), {
     job,
     setup: (w) =>
       w.document.addEventListener("change", () => {
@@ -573,8 +574,8 @@ test("Additional Info (citizen): ID in row 1", { skip: !have(cap(" (P3 US Citize
   assert.equal(val(doc, "input[type=text][name$='$pMiscNo$l1$pMNU']"), "123456");
 });
 
-test("Verify: re-entered name fields", { skip: !have(cap(" (P4)"), PAYLOAD) }, async () => {
-  const { window, doc } = load(cap(" (P4)"), { job: makeJob() });
+test("Verify: re-entered name fields", async () => {
+  const { window, doc } = load(fixture("verify"), { job: makeJob() });
   await waitForFill(window, "Verify");
   assert.equal(val(doc, "input[type=text][name='$PpyWorkPage$pLAST_NAME']"), "Tester");
   assert.equal(val(doc, "input[type=text][name='$PpyWorkPage$pFIRST_NAME']"), "Test");
@@ -582,8 +583,8 @@ test("Verify: re-entered name fields", { skip: !have(cap(" (P4)"), PAYLOAD) }, a
   assert.equal(val(doc, "select[name='$PpyWorkPage$pCADENCE_CODE']"), "IV");
 });
 
-test("Result page reports NTN + final status to the service worker", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
-  const { sent } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+test("Result page reports NTN + final status to the service worker", async () => {
+  const { sent } = load(fixture("result-proceed"), { job: makeJob() });
   const end = Date.now() + 3000;
   while (!sent.some((m) => m.type === "xrt/nics/result") && Date.now() < end) {
     await new Promise((r) => setTimeout(r, 25));
@@ -600,8 +601,8 @@ function bannerButton(window, label) {
   return box ? [...box.querySelectorAll("button")].find((b) => b.textContent === label) : undefined;
 }
 
-test("after a write-back the NICS page offers a button to the 4473 tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
-  const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+test("after a write-back the NICS page offers a button to the 4473 tab", async () => {
+  const { window, sent, sw } = load(fixture("result-proceed"), { job: makeJob() });
   sw.reply = { ...sw.reply, formTabId: 345 };
   const end = Date.now() + 3000;
   while (!bannerButton(window, "Go to the 4473") && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
@@ -612,8 +613,8 @@ test("after a write-back the NICS page offers a button to the 4473 tab", { skip:
   assert.deepEqual(sent.filter((m) => m.type === "xrt/tab/focus"), [{ type: "xrt/tab/focus", tabId: 345 }]);
 });
 
-test("a failed write-back can be tried again from the NICS page", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
-  const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+test("a failed write-back can be tried again from the NICS page", async () => {
+  const { window, sent, sw } = load(fixture("result-proceed"), { job: makeJob() });
   const good = sw.reply;
   sw.reply = { ok: false, error: "The 4473 tab was closed. It was reopened in a new tab, but that tab is not ready." };
   const results = () => sent.filter((m) => m.type === "xrt/nics/result").length;
@@ -629,8 +630,8 @@ test("a failed write-back can be tried again from the NICS page", { skip: !have(
   assert.match(bannerText(window), /Q27 sent to the 4473 \(Proceed\)/);
 });
 
-test("Result page with status New reports the NTN, so Q27.a and Q27.b are written before a status is retrieved", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
-  const { window, sent, sw } = load(cap(" (Status Page)"), { job: makeJob() });
+test("Result page with status New reports the NTN, so Q27.a and Q27.b are written before a status is retrieved", async () => {
+  const { window, sent, sw } = load(fixture("result-new"), { job: makeJob() });
   sw.reply = { ok: true, wrote: true, done: false, results: { q27a: "written", q27b: "written" }, formTabId: 345 };
   await new Promise((r) => setTimeout(r, 800));
   const reports = sent.filter((m) => m.type === "xrt/nics/result");
@@ -640,8 +641,8 @@ test("Result page with status New reports the NTN, so Q27.a and Q27.b are writte
   assert.match(bannerText(window), /Q27\.a and Q27\.b sent to the 4473\. Click Retrieve Status/);
 });
 
-test("a result for a 4473 that is not open is reported as held, not as an error", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
-  const { window, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+test("a result for a 4473 that is not open is reported as held, not as an error", async () => {
+  const { window, sw } = load(fixture("result-proceed"), { job: makeJob() });
   sw.reply = { ok: true, decision: "final", wrote: false, done: true, held: true, reopened: true };
   await new Promise((r) => setTimeout(r, 800));
   assert.match(bannerText(window), /NICS says Proceed\. The 4473 is not open, so the result is being held/);
@@ -652,7 +653,7 @@ test("a result for a 4473 that is not open is reported as held, not as an error"
 // ---------------------------------------------------------------------------
 // Check NTN Status page
 
-const STATUS_LIST = path.join(REF, "E-Check Status Retrieval.html");
+const STATUS_LIST = fixture("status-list");
 
 /** Make the list's first row show `status`, the way NICS does after Status retrieval is clicked. */
 function setRowStatus(window, status) {
@@ -662,7 +663,7 @@ function setRowStatus(window, status) {
   el.textContent = status;
 }
 
-test("Check NTN Status: rows are read and passed on as they are, once per status", { skip: !have(STATUS_LIST) }, async () => {
+test("Check NTN Status: rows are read and passed on as they are, once per status", async () => {
   const { window, sent, sw } = load(STATUS_LIST);
   assert.deepEqual(plain(window.XRT.Nics.detectPage()), { kind: "status" });
   const rows = plain(window.XRT.Nics.readStatusRows());
@@ -702,8 +703,8 @@ test("Check NTN Status: rows are read and passed on as they are, once per status
   assert.equal(reports().length, 2);
 });
 
-test("a result page this tab has no job for is passed on like a Check NTN Status row", { skip: !have(cap(" (Status Page - Retrieved)")) }, async () => {
-  const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"));
+test("a result page this tab has no job for is passed on like a Check NTN Status row", async () => {
+  const { window, sent, sw } = load(fixture("result-proceed"));
   sw.reply = { ok: true, state: "asking", response: "Proceed", formTabId: 345 };
   await new Promise((r) => setTimeout(r, 800));
   assert.ok(!sent.some((m) => m.type === "xrt/nics/result"));
@@ -714,8 +715,8 @@ test("a result page this tab has no job for is passed on like a Check NTN Status
   assert.match(bannerText(window), /NICS result.*Proceed\. The 4473 tab is asking where it goes/);
 });
 
-test("a result page missing its NTN, status or name sends nothing and says so", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
-  const { window, sent } = load(cap(" (Status Page - Retrieved)"), {
+test("a result page missing its NTN, status or name sends nothing and says so", async () => {
+  const { window, sent } = load(fixture("result-proceed"), {
     job: makeJob(),
     setup: (w) => w.document.querySelector("[data-node-id='ShowDerivedNTNStatus']").remove(),
   });
@@ -724,7 +725,7 @@ test("a result page missing its NTN, status or name sends nothing and says so", 
   assert.match(bannerText(window), /Could not read the status on this page, so nothing was sent to the 4473/);
 });
 
-test("Check NTN Status: what became of the result is shown, with a way to the 4473", { skip: !have(STATUS_LIST) }, async () => {
+test("Check NTN Status: what became of the result is shown, with a way to the 4473", async () => {
   const cases = [
     [{ ok: true, state: "sent", response: "Denied", results: { q27d: "written" }, formTabId: 345 }, /Denied written to the 4473\. Review and click Save there/],
     [{ ok: true, state: "sent", response: "Denied", results: { q27b: "pending" }, formTabId: 345 }, /already had different values\. Choose on the 4473 tab/],

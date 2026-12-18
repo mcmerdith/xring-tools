@@ -1,0 +1,321 @@
+{
+  "type": "FastBound",
+  "version": 2,
+  "title": "Test Tester IV",
+  "backgroundCheckUrl": "https://www.cjis.gov/",
+  "pages": [
+    {
+      "title": "Fill Subject Data",
+      "activeTabUrlRegex": "(https://www.cjis.gov/nics/|https://bgcheck.fastbound.net/bgcheck/nics2/)+",
+      "fillDocumentUrlRegex": "(https://www.cjis.gov/nics/PRServletSSO/.*TabThread.*|https://bgcheck.fastbound.net/bgcheck/nics2/Subject%20Data%20Tab/.*)+",
+      "allFrames": true,
+      "number": 1,
+      "markClicked": false,
+      "form4473EditUrl": "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001",
+      "errorReportUrl": "https://cloud.fastbound.com/100200/BrowserExtensions/ReportErrors",
+      "loggedInUserEmail": "user@example.com",
+      "alert": {
+        "before": null,
+        "after": null
+      },
+      "fields": [
+        {
+          "method": "querySelector",
+          "id": "input[name$='LAST_NAME']",
+          "value": "Tester",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='FIRST_NAME']",
+          "value": "Test",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='MIDDLE_NAME']",
+          "value": "E",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='$pIOChecked'][type='checkbox']",
+          "value": null,
+          "fireEvents": null,
+          "checked": true,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "select[name$='pCADENCE_CODE']",
+          "value": "IV",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='STATE_CODE'][type='text']",
+          "value": "DE",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='POB_CODE'][type='text']",
+          "value": "BOLIVIA",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='pHeightString']",
+          "value": "604",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='pWeightString']",
+          "value": 228,
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "select[name$='GENDER_CODE']",
+          "value": "M",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='DOB']",
+          "value": "19910220",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='SSN']",
+          "value": "123456789",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='UPIN']",
+          "value": "V12345",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        }
+      ]
+    },
+    {
+      "title": "Fill Race and Ethnicity",
+      "activeTabUrlRegex": "(https://www.cjis.gov/nics/|https://bgcheck.fastbound.net/bgcheck/nics2/)+",
+      "fillDocumentUrlRegex": "(https://www.cjis.gov/nics/PRServletSSO/.*TabThread.*|https://bgcheck.fastbound.net/bgcheck/nics2/Race%20and%20Ethnicity%20Tab/.*)+",
+      "allFrames": true,
+      "number": 1,
+      "markClicked": false,
+      "form4473EditUrl": "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001",
+      "errorReportUrl": "https://cloud.fastbound.com/100200/BrowserExtensions/ReportErrors",
+      "loggedInUserEmail": "user@example.com",
+      "alert": {
+        "before": null,
+        "after": null
+      },
+      "fields": [
+        {
+          "method": "querySelector",
+          "id": "input[name$='isHispanicOrLatino'][value='false']",
+          "value": null,
+          "fireEvents": [
+            "click"
+          ],
+          "checked": true,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='Race$l2$pisChecked'][type='checkbox']",
+          "value": null,
+          "fireEvents": null,
+          "checked": true,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='Race$l7$pisChecked'][type='checkbox']",
+          "value": null,
+          "fireEvents": null,
+          "checked": true,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "select[name$='CITIZEN_STATUS_CODE']",
+          "value": "F",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='CITIZEN_COUNTRY_CODE']",
+          "value": "ALBANIA",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "select[name$='EXC_CODE']",
+          "value": "X",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        }
+      ]
+    },
+    {
+      "title": "Fill Additional Info",
+      "activeTabUrlRegex": "(https://www.cjis.gov/nics/|https://bgcheck.fastbound.net/bgcheck/nics2/)+",
+      "fillDocumentUrlRegex": "(https://www.cjis.gov/nics/PRServletSSO/.*TabThread.*|https://bgcheck.fastbound.net/bgcheck/nics2/Additional%20Info%20Tab*)+",
+      "allFrames": true,
+      "number": 1,
+      "markClicked": false,
+      "form4473EditUrl": "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001",
+      "errorReportUrl": "https://cloud.fastbound.com/100200/BrowserExtensions/ReportErrors",
+      "loggedInUserEmail": "user@example.com",
+      "alert": {
+        "before": null,
+        "after": null
+      },
+      "fields": [
+        {
+          "method": "querySelector",
+          "id": "select[name$='MNU_TYPE_CODE']",
+          "value": "DL",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='MNU']",
+          "value": "123456",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='pTransPurpose$l2$pisChecked'][type='checkbox']",
+          "value": null,
+          "fireEvents": null,
+          "checked": true,
+          "text": null,
+          "childFields": []
+        }
+      ]
+    },
+    {
+      "title": "Fill Verify",
+      "activeTabUrlRegex": "(https://www.cjis.gov/nics/|https://bgcheck.fastbound.net/bgcheck/nics2/)+",
+      "fillDocumentUrlRegex": "(https://www.cjis.gov/nics/PRServletSSO/.*TabThread.*|https://bgcheck.fastbound.net/bgcheck/nics2/Verify%20Search%20Information%20Tab/.*)+",
+      "allFrames": true,
+      "number": 1,
+      "markClicked": false,
+      "form4473EditUrl": "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001",
+      "errorReportUrl": "https://cloud.fastbound.com/100200/BrowserExtensions/ReportErrors",
+      "loggedInUserEmail": "user@example.com",
+      "alert": {
+        "before": null,
+        "after": null
+      },
+      "fields": [
+        {
+          "method": "querySelector",
+          "id": "input[name$='LAST_NAME']",
+          "value": "Tester",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='FIRST_NAME']",
+          "value": "Test",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='MIDDLE_NAME']",
+          "value": "E",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "input[name$='$pIOChecked'][type='checkbox']",
+          "value": null,
+          "fireEvents": null,
+          "checked": true,
+          "text": null,
+          "childFields": []
+        },
+        {
+          "method": "querySelector",
+          "id": "select[name$='pCADENCE_CODE']",
+          "value": "IV",
+          "fireEvents": null,
+          "checked": null,
+          "text": null,
+          "childFields": []
+        }
+      ]
+    }
+  ]
+}

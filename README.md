@@ -43,9 +43,9 @@ card in `chrome://extensions`, and reload any open FastBound and NICS tabs.
 | `pnpm check` | Type-check, lint and tests |
 | `pnpm run package` | Runs `check`, then writes `dist/xring-tools-<version>.zip` for the Chrome Web Store |
 
-Some tests run against saved copies of the FastBound and NICS pages in `reference/`. That
-folder is not in the repository (the pages may contain buyer information); without it those
-tests are skipped.
+The page tests run against stand-ins in `tests/fixtures/`: the fields and structure of the
+FastBound and NICS pages, cut down to what the extension touches, with made-up data. They need
+nothing outside the repository.
 
 ## Layout
 

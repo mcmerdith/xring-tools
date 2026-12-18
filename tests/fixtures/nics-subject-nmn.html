@@ -1,0 +1,90 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>E-Check - Submit Search Request</title></head>
+<body>
+  <input type="hidden" name="Purpose" value="TabbedScreenFlow7">
+  <input type="hidden" name="TaskSectionReference" value="SearchRequestSubjectData">
+  <label id="1738dd72-label" class="field-caption" for="1738dd72">Do the name, date of birth, and place of residence in Section B on the ATF Form 4473 exactly match the valid government-issued photo identification (to include supplemental) document(s) provided to you AND do questions 21b through 21l and 21n have a “No” response?</label>
+  <div data-change="[action]" role="radiogroup">
+    <div>
+      <span class="col-3">
+        <input id="1738dd72Yes" type="radio" name="$PpyWorkPage$pSearchRequest$pPurge$pFFLVerification" value="Yes" data-change="...">
+        <label for="1738dd72Yes" data-change="...">Yes</label>
+      </span>
+      <span class="col-3">
+        <input id="1738dd72No" type="radio" name="$PpyWorkPage$pSearchRequest$pPurge$pFFLVerification" value="No" checked data-change="...">
+        <label for="1738dd72No" data-change="...">No</label>
+      </span>
+    </div>
+  </div>
+  <label id="a0be98a3-label" class="field-caption" for="a0be98a3">Last Name</label>
+  <input type="text" id="a0be98a3" value="" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pLAST_NAME" maxlength="50">
+  <label id="90db3752-label" class="field-caption" for="90db3752">First Name</label>
+  <input type="text" id="90db3752" value="" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pFIRST_NAME" maxlength="50">
+  <label id="e9981bac-label" class="field-caption" for="e9981bac">Middle Name</label>
+  <input type="text" id="e9981bac" disabled value="NMN" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pMIDDLE_NAME" maxlength="50">
+  <div style="display:none" class="content-item content-field">
+    <label id="3ead3e93-label" class="field-caption" for="3ead3e93">Initial Only Middle Name</label>
+    <input data-change="[action]" type="text" id="3ead3e93" value="" name="$PpyWorkPage$pSearchRequest$pInitialOnlyMiddleName" maxlength="1">
+  </div>
+  <span class="checkbox" data-change="[action]">
+    <input type="hidden" value="" name="$PpyWorkPage$pSearchRequest$pIOChecked" disabled>
+    <input type="checkbox" class="checkbox" value="true" name="$PpyWorkPage$pSearchRequest$pIOChecked" disabled id="96a01838" data-change=".">
+    <label for="96a01838" data-change=".">Initial Only (IO)</label>
+  </span>
+  <span class="checkbox" data-change="[action]">
+    <input type="hidden" value="" name="$PpyWorkPage$pSearchRequest$pNMNChecked">
+    <input type="checkbox" class="checkbox" value="true" name="$PpyWorkPage$pSearchRequest$pNMNChecked" id="cf33cbd8" checked data-change=".">
+    <label for="cf33cbd8" data-change=".">No Middle Name (NMN)</label>
+  </span>
+  <label id="211a8b7e-label" class="field-caption" for="211a8b7e">Cadence (Ex: Jr., Sr., and III)</label>
+  <select id="211a8b7e" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pCADENCE_CODE">
+    <option value="">Select...</option>
+    <option value="SR">Sr</option>
+    <option value="JR">Jr</option>
+    <option value="II">II</option>
+    <option value="III">III</option>
+    <option value="IV">IV</option>
+    <option value="V">V</option>
+    <option value="VI">VI</option>
+    <option value="VII">VII</option>
+    <option value="VIII">VIII</option>
+    <option value="IX">IX</option>
+    <option value="X">X</option>
+  </select>
+  <label id="dafc4f3e-label" class="field-caption" for="dafc4f3e">10. State of Residence</label>
+  <input type="text" role="combobox" value="" data-ctl="AutoCompleteAG" id="dafc4f3e" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pSTATE_CODE">
+  <label id="17c0eaf2-label" class="field-caption" for="17c0eaf2">11. Place of Birth</label>
+  <input type="text" role="combobox" value="" data-change="[action]" data-ctl="AutoCompleteAG" id="17c0eaf2" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pPOB_CODE">
+  <label id="6fad57b4-label" class="field-caption" for="6fad57b4">12. Height</label>
+  <input data-change="[action]" type="text" id="6fad57b4" value="" name="$PpyWorkPage$pSearchRequest$pHeightString" placeholder="Example: 506">
+  <label id="11212539-label" class="field-caption" for="11212539">13. Weight</label>
+  <input data-change="[action]" type="text" id="11212539" value="" name="$PpyWorkPage$pSearchRequest$pWeightString" placeholder="Example: 125">
+  <label id="26581056-label" class="field-caption" for="26581056">14. Sex</label>
+  <select id="26581056" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pGENDER_CODE">
+    <option value="">Select...</option>
+    <option value="U">Unknown</option>
+    <option value="M">Male</option>
+    <option value="F">Female</option>
+  </select>
+  <label id="bf407d85-label" class="field-caption" for="bf407d85">15. Birth Date</label>
+  <input type="text" id="bf407d85" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pDOB" placeholder="M/d/yyyy" value="">
+  <label id="49e8d906-label" class="field-caption" for="49e8d906">16. Social Security Number</label>
+  <input type="text" id="49e8d906" value="" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pSSN" placeholder="Example: xxxxxxxxx">
+  <label id="c220b9b4-label" class="field-caption" for="c220b9b4">17. UPIN / AMD ID</label>
+  <input type="text" id="c220b9b4" value="" name="$PpyWorkPage$pSearchRequest$pPartialPurge$pSubject$pUPIN">
+  <input type="hidden" name="Purpose" value="TabbedScreenFlow7">
+  <div style="display:none" class="content-item content-field">
+    <button name="pyCaseActionAreaButtons_1" type="button">Back</button>
+  </div>
+  <button name="pyCaseActionAreaButtons_1" type="button"><u>C</u>ontinue</button>
+  <div style="display:none" class="content-item">
+    <div style="display:none">
+      <button name="pyCaseActionAreaButtons_1" type="button">Fini<u>s</u>h</button>
+    </div>
+  </div>
+  <div style="display:none">
+    <input type="text">
+  </div>
+</body>
+</html>

@@ -50,15 +50,19 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 |---|---|---|
 | `buyer`, `nics-status`, `settings`, `country-codes` | payload → buyer record, status → Q27 decision, flags, FBI codes | import the `.ts` modules directly |
 | `service-worker` | Jobs: who may ask for what, binding, restart/reject, cap, expiry, write-back, finding the 4473; held results and their delivery | built bundle in a `vm` context with a fake `chrome` |
-| `nics.dom` | page detection, filling each step, auto-continue, chooser, result reporting, Check NTN Status rows, banner buttons | built bundle in jsdom against the captured NICS pages |
-| `fastbound.dom` | handshake, payload hand-off, restart prompt, Q27 write-back, the merged Replace/Keep question, Q27.c or Q27.d placement, matching a held result to the form | built bundle in jsdom against the captured 4473 |
+| `nics.dom` | page detection, filling each step, auto-continue, chooser, result reporting, Check NTN Status rows, banner buttons | built bundle in jsdom against the stand-in NICS pages |
+| `fastbound.dom` | handshake, payload hand-off, restart prompt, Q27 write-back, the merged Replace/Keep question, Q27.c or Q27.d placement, matching a held result to the form | built bundle in jsdom against the stand-in 4473 |
 | `nics-sametab` | `window.open` wrapper | built bundle in jsdom |
 | `popup.dom` | popup job list, buttons, cancel, settings; options page | built pages in jsdom |
 | `ui.dom` | banner, modal questions, Dev Mode strip, title pinning | imports `ui.ts` against a jsdom document |
 | `package` | what the zip contains and what stops it being built | runs the tool on made-up build folders |
 
-The NICS and 4473 DOM tests need the captures in `reference/` (gitignored: they may hold
-PII) and skip themselves without them. Pega itself doesn't run in jsdom, so server refreshes
+The NICS and 4473 DOM tests run against `tests/fixtures/`: stand-ins for the saved pages, cut
+down to the elements the extension reads or fills (wrappers, scripts, styles and page chrome
+removed) and with every name, NTN, account number and address replaced by made-up values. They
+were produced from the captures in `reference/` (gitignored) by `reference/make-fixtures.mjs`,
+which stays there with them; when a page changes or a new one is captured, re-run it or edit
+the fixture by hand, and check the result holds nothing real before committing it. Pega itself doesn't run in jsdom, so server refreshes
 and the autocomplete popup are simulated or not exercised; those need a live check.
 
 ## Flow
