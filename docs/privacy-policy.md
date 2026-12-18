@@ -38,7 +38,7 @@ and does not save the 4473.
 
 ## Storage and retention
 
-- Buyer information is held only in the browser's memory (`chrome.storage.session`). It is
+- Buyer information is held only in the browser's memory. It is
   never written to disk by the extension.
 - It is deleted when the check is complete, when the user cancels the check, 60 minutes after
   the check was started or submitted, or when the browser closes, whichever comes first.
