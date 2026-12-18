@@ -38,6 +38,10 @@ test("sameSubject compares the words of two spellings of a name", () => {
   assert.equal(S.sameSubject("TESTER, TEST EDWARD", "Test E Tester IV"), true);
   assert.equal(S.sameSubject("Test E Tester IV", "TESTER, TEST EDWARD"), true);
   assert.equal(S.sameSubject("VAN DYKE, MARY ANN", "Mary A Van Dyke"), true);
+  // Wherever NICS puts the suffix, and whatever it shows of the middle name.
+  for (const listed of ["TESTER, TEST EDWARD IV", "TESTER, TEST E IV", "TESTER, TEST IV", "TESTER IV, TEST EDWARD"]) {
+    assert.equal(S.sameSubject(listed, "Test E Tester IV"), true, listed);
+  }
   assert.equal(S.sameSubject("SMITH-JONES, MARY", "Mary Smith-Jones"), true);
   assert.equal(S.sameSubject("TESTER, EDWARD TEST", "Test E Tester IV"), false, "the first name must match");
   assert.equal(S.sameSubject("DOE, JOHN", "John Smith"), false);

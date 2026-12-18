@@ -477,6 +477,8 @@ test("a result with no known 4473 is taken by NTN, offered by name, and refused 
     assert.deepEqual(plain(res), { ok: true, results: {}, asking: true });
     const [q] = modalQuestions(window);
     assert.match(q.textContent, /A NICS result is waiting: Proceed for TESTER, TEST E \(NTN ABC123XYZ\)/);
+    assert.match(q.textContent, /On NICS: name TESTER, TEST E; NTN ABC123XYZ; submitted 12\/16\/2026; response Proceed\./);
+    assert.match(q.textContent, /On this 4473: name Test E Tester IV; Q27\.a empty; Q27\.b empty\./);
     assert.match(q.textContent, /Q27\.b on this 4473 is empty.*Is this result for this 4473\?/);
 
     click(q, "Yes, use it here");
@@ -501,6 +503,7 @@ test("a result with no known 4473 is taken by NTN, offered by name, and refused 
     const { window, callListener } = load();
     await callListener({ type: "xrt/q27/write", formUrl: FORM_URL, date: "12/16/2026", ntn: "OLD111OLD", response: "Delayed" });
     await callListener(unaddressed());
+    assert.match(modalQuestions(window)[0].textContent, /On this 4473: name Test E Tester IV; Q27\.a 12\/16\/2026; Q27\.b OLD111OLD\./);
     assert.match(modalQuestions(window)[0].textContent, /Q27\.b on this 4473 has a different NTN \("OLD111OLD"\)/);
     click(modalQuestions(window)[0], "Yes, use it here");
     await tick();

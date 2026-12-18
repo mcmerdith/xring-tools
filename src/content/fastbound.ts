@@ -496,10 +496,21 @@ async function writeQ27(msg: Q27WriteMsg): Promise<Q27WriteReply> {
   if (!NicsStatus.sameSubject(msg.name, buyerNameOnPage())) {
     return { ok: false, code: "no-match", error: "This result is not for this 4473." };
   }
+  // Both sides in full, so the user can tell without going back to NICS.
+  const dateHere = textField(Q27A)?.value.trim() || "";
+  const onNics = [
+    `name ${msg.name || "not shown"}`,
+    `NTN ${msg.ntn || "not shown"}`,
+    ...(msg.date ? [`submitted ${msg.date}`] : []),
+    `response ${msg.response || "not shown"}`,
+  ];
+  const onForm = [`name ${buyerNameOnPage()}`, `Q27.a ${dateHere || "empty"}`, `Q27.b ${ntnHere || "empty"}`];
   UI.ask({
     id: `match-${msg.ntn || ""}`,
     title: `A NICS result is waiting: ${describe(msg)}.`,
     lines: [
+      `On NICS: ${onNics.join("; ")}.`,
+      `On this 4473: ${onForm.join("; ")}.`,
       ntnHere ? `Q27.b on this 4473 has a different NTN ("${ntnHere}").` : "Q27.b on this 4473 is empty, so only the name could be compared.",
       "Is this result for this 4473?",
     ],

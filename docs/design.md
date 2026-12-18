@@ -259,7 +259,9 @@ FastBound sends `NMN` as the middle-name text.
   no URL (a Check NTN Status row with no Job behind it) is taken if Q27.b holds its NTN;
   otherwise, if the name matches the buyer on the page (`sameSubject`: NICS lists
   "LAST, FIRST MIDDLE"; the last and first names must both be in the 4473's name, initials
-  ignored), the 4473 asks "Is this result for this 4473?" first; otherwise it
+  ignored; middle name and suffix not compared, since where NICS puts the suffix is not
+  known), the 4473 asks "Is this result for this 4473?" first, showing both sides in full
+  (NICS: name, NTN, date submitted, response; 4473: name, Q27.a, Q27.b); otherwise it
   answers `code: "no-match"` and the result stays held.
 - **Every write carries everything known so far** (date, NTN, and the response once final),
   not only what is new: the 4473 page may have been reloaded or reopened since the last write,
@@ -471,6 +473,11 @@ including ones started on another machine or long after their Job expired. Captu
 `reference/E-Check Status Retrieval.html`. **A retrieved row shows its final status once**: it
 is gone after a refresh, and the response can then only be found by looking the NTN up. That
 is why a response read here is held until it is on a 4473.
+
+A row can only be retrieved while it says New: a delayed check sits at Delayed with the button
+disabled, and goes back to **New** when its response is ready. So the row's status before
+retrieval never tells an initial response from one after a delay, which is why the 4473 asks
+(see "Where the response goes").
 
 - **Detected** by a row button `[data-node-id=ECheckRetrieveInfoButton]`, before the result
   page (the list contains the result page's markers too).
