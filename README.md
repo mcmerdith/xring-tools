@@ -68,8 +68,6 @@ tests are skipped.
 - [docs/fastbound-handshake.md](docs/fastbound-handshake.md): the interface the FastBound page
   expects from an autofill extension.
 - [docs/privacy-policy.md](docs/privacy-policy.md): the published privacy policy.
-- [docs/webstore-listing.md](docs/webstore-listing.md): answers for the Chrome Web Store
-  submission form.
 
 ## Rules this project keeps
 
