@@ -61,6 +61,7 @@ function load(file, { job = null, settings = {}, setup } = {}) {
         if (m.type === "xrt/job/active") {
           return sw.job && sw.job.id === m.jobId ? { ok: true } : { ok: false, stale: true, error: "No longer active." };
         }
+        if (m.type === "xrt/nics/status-row" && sw.rowReply) return plain(sw.rowReply);
         return plain(sw.reply);
       },
       onMessage: { addListener() {} },
@@ -286,6 +287,16 @@ test("a job is asked for only when a search form or result page shows", { skip: 
 test("a result the service worker calls stale stops the tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
   const { window, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
   sw.reply = { ok: false, stale: true, error: "No active background check." };
+  sw.rowReply = { ok: true, state: "held", response: "Proceed", reopened: false };
+  await new Promise((r) => setTimeout(r, 800));
+  // With no job the page is passed on like any other result nobody here started.
+  assert.match(bannerText(window), /NICS result.*Proceed is held/);
+});
+
+test("a stale result page with no response in it leaves the notice up", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
+  const { window, sw } = load(cap(" (Status Page)"), { job: makeJob() });
+  sw.reply = { ok: false, stale: true, error: "No active background check." };
+  sw.rowReply = { ok: true, state: "none" };
   await new Promise((r) => setTimeout(r, 800));
   assert.match(bannerText(window), /cancelled, expired or replaced/);
 });
@@ -651,7 +662,7 @@ function setRowStatus(window, status) {
   el.textContent = status;
 }
 
-test("Check NTN Status: rows are read, and only a final response is reported", { skip: !have(STATUS_LIST) }, async () => {
+test("Check NTN Status: rows are read and passed on as they are, once per status", { skip: !have(STATUS_LIST) }, async () => {
   const { window, sent, sw } = load(STATUS_LIST);
   assert.deepEqual(plain(window.XRT.Nics.detectPage()), { kind: "status" });
   const rows = plain(window.XRT.Nics.readStatusRows());
@@ -662,7 +673,11 @@ test("Check NTN Status: rows are read, and only a final response is reported", {
 
   const reports = () => sent.filter((m) => m.type === "xrt/nics/status-row");
   await new Promise((r) => setTimeout(r, 600));
-  assert.equal(reports().length, 0, "Researching is not a response");
+  sw.reply = { ok: true, state: "none" };
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(reports().length, 1, "passed on as read; the service worker decides");
+  assert.equal(reports()[0].status, "Researching");
+  assert.equal(reports()[0].page, "list");
   assert.ok(!sent.some((m) => m.type === "xrt/job/claim"), "this page is not a search: no job is asked for");
   assert.equal(bannerText(window), "");
 
@@ -670,9 +685,9 @@ test("Check NTN Status: rows are read, and only a final response is reported", {
   sw.reply = { ok: true, state: "held", response: "Proceed", reopened: false };
   setRowStatus(window, "Proceed");
   await new Promise((r) => setTimeout(r, 600));
-  assert.equal(reports().length, 1);
+  assert.equal(reports().length, 2);
   assert.deepEqual(
-    { ntn: reports()[0].ntn, status: reports()[0].status, created: reports()[0].created },
+    { ntn: reports()[1].ntn, status: reports()[1].status, created: reports()[1].created },
     { ntn: rows[0].ntn, status: "Proceed", created: rows[0].created }
   );
   assert.match(bannerText(window), /Proceed is held\. Open the buyer's 4473 and it will be offered there/);
@@ -684,7 +699,29 @@ test("Check NTN Status: rows are read, and only a final response is reported", {
   // The page re-rendering does not report the same row again.
   window.document.body.appendChild(window.document.createElement("div"));
   await new Promise((r) => setTimeout(r, 600));
-  assert.equal(reports().length, 1);
+  assert.equal(reports().length, 2);
+});
+
+test("a result page this tab has no job for is passed on like a Check NTN Status row", { skip: !have(cap(" (Status Page - Retrieved)")) }, async () => {
+  const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"));
+  sw.reply = { ok: true, state: "asking", response: "Proceed", formTabId: 345 };
+  await new Promise((r) => setTimeout(r, 800));
+  assert.ok(!sent.some((m) => m.type === "xrt/nics/result"));
+  const [row] = sent.filter((m) => m.type === "xrt/nics/status-row");
+  assert.deepEqual({ page: row.page, status: row.status, created: row.created }, { page: "result", status: "Proceed", created: "" });
+  assert.ok(row.ntn);
+  assert.match(row.name, /^\S.*, \S/);
+  assert.match(bannerText(window), /NICS result.*Proceed\. The 4473 tab is asking where it goes/);
+});
+
+test("a result page missing its NTN, status or name sends nothing and says so", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
+  const { window, sent } = load(cap(" (Status Page - Retrieved)"), {
+    job: makeJob(),
+    setup: (w) => w.document.querySelector("[data-node-id='ShowDerivedNTNStatus']").remove(),
+  });
+  await new Promise((r) => setTimeout(r, 800));
+  assert.ok(!sent.some((m) => m.type === "xrt/nics/result"));
+  assert.match(bannerText(window), /Could not read the status on this page, so nothing was sent to the 4473/);
 });
 
 test("Check NTN Status: what became of the result is shown, with a way to the 4473", { skip: !have(STATUS_LIST) }, async () => {

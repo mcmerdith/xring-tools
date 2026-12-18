@@ -145,8 +145,11 @@ A final response is never lost because its 4473 wasn't there to take it.
   "4473 page").
 - Kept until written, discarded in the popup, or the browser closes. No expiry: the user may
   come back to the 4473 hours later. At most `MAX_RESULTS` (20); the oldest goes first.
-- A response already put on a 4473 is remembered for the session (NTN + response, nothing
-  else) so the same row seen again on Check NTN Status isn't offered twice.
+- **Who decides what.** The NICS scripts pass on what a page shows, as read. The SW works out
+  whether there is a response in it and which 4473 it is addressed to, if any. Everything
+  about writing is the 4473's: is this result mine, does the response go in Q27.c or Q27.d,
+  and may a value be replaced. Nothing is remembered about earlier writes: a response seen
+  again is passed on again, and a 4473 that already has it answers `unchanged`.
 - The popup lists them ("Result waiting") with **Open the 4473** (when it is known) and
   **Discard** (two clicks: NICS shows a retrieved response only once); the badge counts them
   with the Jobs.
@@ -433,8 +436,15 @@ Use the same middle-name order as step 1. The final button is labelled **Finish*
   (`button[name^=ECheckRetrieveInfoButtonAddInfo_]`), which Ajax-refreshes the section and may
   `alert()` "currently being worked on". We only observe.
 - Observe `[data-node-id=ECheckAnotherRequestAddInfoCaseWrapper]`, which survives refreshes.
-- Sanity check: the result page's First and Last Name must both be readable and match the Job
-  before anything is written back.
+- The result page always shows an NTN, a status and the buyer's name. If one can't be read,
+  nothing is sent and the banner says so.
+- A write from the result page is **addressed** to the Job's 4473, and only an addressed write
+  from here puts a response in Q27.c without asking. What makes it addressed is the Job: the
+  report must come from the Job's NICS tab and the page's First and Last Name must match the
+  Job's buyer (checked in the SW, which alone has the buyer record).
+- **A result page with no Job** (cancelled, expired, or the check was started elsewhere) is
+  passed on exactly like a Check NTN Status row, with the name as "LAST, FIRST" and no create
+  date. Here Delayed is a response too.
 - The SW returns what the 4473 did with each field (`written` / `unchanged` / `pending` /
   `kept` / `missing`) and which tab it wrote to, and the NICS banner is built from that: it
   never says "done" for a field the 4473 could not take, and it has a **Go to the 4473**
@@ -488,12 +498,11 @@ retrieval never tells an initial response from one after a delay, which is why t
   (the list contains the result page's markers too).
 - **Rows:** cells `td[data-attribute-name='NTN' | 'Subject name' | 'Create date' | 'Status']`
   (also `'Brady Transfer Date'`, `'Expiration Date'`, unused); status as on the result page.
-- **The user clicks Status retrieval**; we only observe. Researching and Delayed can't be
-  retrieved here (Researching is the 30-minute pending window; Delayed is only ever an initial
-  response), so a row is reported (`NICS_STATUS_ROW`) only when it shows Proceed, Denied or
-  Canceled, and once per NTN + status.
-- **The SW** makes it a held result: Q27.a from the row's create date (or the Job's date),
-  received = today. If a Job has that NTN, its 4473 is used and the Job ends; otherwise the
+- **The user clicks Status retrieval**; we only observe. Every row is passed on as read
+  (`NICS_STATUS_ROW`, once per NTN + status).
+- **The SW** acts on a row only when it shows Proceed, Denied or Canceled (New, Delayed and
+  Open are checks still waiting) and makes it a held result: Q27.a from the Job's date if
+  there is one, else the row's create date; received = today. If a Job has that NTN, its 4473 is used and the Job ends; otherwise the
   result has no form and is offered to open 4473s, which match it by Q27.b or by name.
 - One banner lists what happened to each row (written, asking on the 4473, held), with **Go to
   the 4473**.

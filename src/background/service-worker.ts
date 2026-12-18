@@ -123,22 +123,6 @@ async function saveResults(results: HeldResult[]): Promise<void> {
   await refreshBadge();
 }
 
-const DELIVERED_MAX = 100;
-const deliveredKey = (ntn: string, response: string): string => `${ntn.toUpperCase()}|${response}`;
-
-/** A 4473 took this result: if NICS shows the same row again, it is not held a second time. */
-async function markDelivered(result: HeldResult): Promise<void> {
-  if (!result.ntn) return;
-  const list = await stored<string>(StorageKey.DELIVERED);
-  const key = deliveredKey(result.ntn, result.response);
-  if (list.includes(key)) return;
-  await chrome.storage.session.set({ [StorageKey.DELIVERED]: [...list, key].slice(-DELIVERED_MAX) });
-}
-
-async function wasDelivered(ntn: string, response: string): Promise<boolean> {
-  return (await stored<string>(StorageKey.DELIVERED)).includes(deliveredKey(ntn, response));
-}
-
 /** Today's date as a date input holds it (YYYY-MM-DD, local time). */
 function todayIso(): string {
   const d = new Date();
@@ -436,23 +420,24 @@ async function onNicsResult(msg: NicsResultMsg, sender: Sender): Promise<NicsRes
   const b = job.buyer;
   const same = (x: unknown, y: unknown): boolean =>
     String(x || "").trim().toUpperCase() === String(y || "").trim().toUpperCase();
-  if (!msg.lastName || !msg.firstName) {
-    return { ok: false, error: "Could not read the buyer's name on the NICS result page. Nothing was written; update the 4473 manually." };
+  // The result page always shows an NTN, a status and the buyer's name.
+  if (!msg.ntn || !msg.status || !msg.lastName || !msg.firstName) {
+    return { ok: false, error: "Could not read the NTN, status and buyer's name on the NICS result page. Nothing was written; update the 4473 manually." };
   }
   if (!same(msg.lastName, b.lastName) || !same(msg.firstName, b.firstName)) {
     return { ok: false, error: "NICS result name does not match the buyer on the 4473. Nothing was written." };
   }
 
   const decision = NicsStatus.decide(msg.status);
-  if (msg.ntn) job.ntn = String(msg.ntn).trim();
-  if (msg.status) job.status = String(msg.status).trim();
+  job.ntn = String(msg.ntn).trim();
+  job.status = String(msg.status).trim();
   job.progress = { step: "result", state: decision.action, problems: 0, at: Date.now() };
   markSubmitted(job);
 
-  // Q27.a and Q27.b go to the 4473 as soon as there is an NTN, whatever the status; Q27.c
-  // follows when a final status is retrieved.
+  // Q27.a and Q27.b go to the 4473 straight away; Q27.c follows when a final status is
+  // retrieved. (Open and Expired are not recorded.)
   const final = decision.action === "final";
-  if (!final && !(decision.action === "writeAB" && job.ntn)) {
+  if (!final && decision.action !== "writeAB") {
     await saveJobs(jobs);
     return { ok: true, decision: decision.action, wrote: false };
   }
@@ -498,20 +483,20 @@ async function onNicsResult(msg: NicsResultMsg, sender: Sender): Promise<NicsRes
 }
 
 /**
- * A row on the Check NTN Status page shows a final response. The check may have been started
+ * A check a NICS tab shows without having a job for it: a row of the Check NTN Status list, or
+ * a result page. If it carries a response, that is passed on. The check may have been started
  * in another browser, or long ago, so there may be no job and no known 4473: the result is
- * offered to the open 4473s (each takes it only if it is its own) and otherwise held.
+ * then offered to the open 4473s and otherwise held. Whether to take it, where it goes and
+ * what it may replace is for the 4473 to decide (see fastbound.ts), every time it is seen.
  */
 async function onStatusRow(msg: NicsStatusRowMsg, sender: Sender): Promise<NicsStatusRowReply> {
   if (!fromNics(sender)) return NOT_ALLOWED;
   const decision = NicsStatus.decide(msg.status);
   const ntn = String(msg.ntn || "").trim();
-  // Delayed is only ever an initial response, shown on the check's own result page.
-  if (decision.action !== "final" || decision.response === XRT.Q27cResponse.DELAYED || !ntn) {
-    return { ok: true, state: "none" };
-  }
+  if (decision.action !== "final" || !ntn) return { ok: true, state: "none" };
   const response = decision.response;
-  if (await wasDelivered(ntn, response)) return { ok: true, state: "none" };
+  // In the list, Delayed marks a check that is still waiting for its response.
+  if (response === XRT.Q27cResponse.DELAYED && msg.page !== "result") return { ok: true, state: "none" };
 
   const results = await loadResults();
   let result = results.find((r) => r.ntn.toUpperCase() === ntn.toUpperCase());
@@ -708,7 +693,6 @@ async function deliver(result: HeldResult, onlyTabId?: number): Promise<Delivery
  */
 async function afterDelivery(results: HeldResult[], result: HeldResult, d: Delivery): Promise<void> {
   if (d.state !== "sent" || !d.taken) return saveResults(results);
-  await markDelivered(result);
   await saveResults(results.filter((r) => r !== result));
 }
 
@@ -747,9 +731,7 @@ async function onFormReady(msg: FormReadyMsg, sender: Sender): Promise<Reply> {
     else if (await stillAsking(result)) continue;
     else delete result.askingTabId;
     const d = await deliver(result, tab.id);
-    if (d.state !== "sent" || !d.taken) continue;
-    await markDelivered(result);
-    left = left.filter((r) => r !== result);
+    if (d.state === "sent" && d.taken) left = left.filter((r) => r !== result);
   }
   await saveResults(left);
   return { ok: true };
@@ -767,7 +749,6 @@ async function onResultSettled(msg: ResultSettledMsg, sender: Sender): Promise<R
     await saveResults(results); // turned down here: it stays held
     return { ok: true };
   }
-  await markDelivered(result);
   await saveResults(results.filter((r) => r !== result));
   return { ok: true };
 }

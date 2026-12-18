@@ -619,32 +619,35 @@ function readResult(): NicsResult {
   return { ntn, status: readStatus(document), lastName: resultField("Last Name"), firstName: resultField("First Name") };
 }
 
+/**
+ * Pass what the result page shows to the service worker, as it is, and tell the user what
+ * became of it. What gets written is decided there and on the 4473, not here.
+ */
 async function handleResult(job: TabJob): Promise<void> {
   const res = readResult();
-  if (!res.ntn && !res.status) return;
-  const key = `${res.ntn}|${NicsStatus.normalize(res.status)}`;
+  if (!res.ntn && !res.status) return; // not rendered yet
+  const key = [res.ntn, NicsStatus.normalize(res.status), res.lastName, res.firstName].join("|");
   if (key === state.lastResultKey) return;
   state.lastResultKey = key;
-
-  const decision = NicsStatus.decide(res.status);
-  const ntnNote = res.ntn && !NicsStatus.ntnLooksValid(res.ntn) ? ["The NTN is not the usual 9 characters. Double-check Q27.b."] : [];
 
   // This tab's page is now past the search form: keep only what the result page still needs
   // (name for the title, residence for the Delayed modal) and let the rest (SSN, DOB, IDs) go.
   job.record = null;
 
-  const submitted = (): void =>
-    UI.banner({ level: "info", title: "Search submitted. Click Retrieve Status when ready; the 4473 updates automatically.", lines: ntnNote });
-  if (decision.action === "wait") {
+  // The result page always shows all three. Without one of them something is not right.
+  const missing = [!res.ntn && "NTN", !res.status && "status", !(res.lastName && res.firstName) && "buyer's name"].filter(Boolean);
+  if (missing.length) {
     reportProgress(job.id, "result", "wait");
-    submitted();
+    UI.banner({
+      level: "warning",
+      title: `Could not read the ${missing.join(" and ")} on this page, so nothing was sent to the 4473.`,
+      lines: ["If this message stays, update question 27 on the 4473 manually."],
+    });
     return;
   }
-  if (decision.action === "ignore") return;
-  if (decision.action === "warn") {
-    UI.banner({ level: "warning", title: `NICS status "${res.status}" can't be recorded automatically. Update the 4473 manually.` });
-    return;
-  }
+
+  const decision = NicsStatus.decide(res.status); // for the wording below only
+  const ntnNote = NicsStatus.ntnLooksValid(res.ntn) ? [] : ["The NTN is not the usual 9 characters. Double-check Q27.b."];
 
   let reply: NicsResultReply;
   try {
@@ -668,6 +671,12 @@ async function handleResult(job: TabJob): Promise<void> {
     return;
   }
 
+  if (decision.action === "ignore") return; // Open: nothing to record
+  if (decision.action !== "final" && decision.action !== "writeAB") {
+    UI.banner({ level: "warning", title: `NICS status "${res.status}" can't be recorded automatically. Update the 4473 manually.` });
+    return;
+  }
+
   if (reply.held) {
     // The 4473 is closed (or signed out). The values wait and are written when it loads.
     const final = decision.action === "final";
@@ -687,11 +696,6 @@ async function handleResult(job: TabJob): Promise<void> {
     if (reply.done) state.job = null;
     return;
   }
-  if (!reply.wrote) {
-    submitted(); // no NTN on the page yet
-    return;
-  }
-
   // What the 4473 did with each field.
   const outcomes = reply.results || {};
   const fields = (outcome: Q27Outcome): string[] =>
@@ -742,8 +746,12 @@ async function handleResult(job: TabJob): Promise<void> {
 //
 // A list of the checks whose result has not been retrieved yet, one row each, with a button
 // per row that retrieves it (the user clicks it; this script never does). The check may have
-// been started in another browser or long ago, so there may be no job for it here: the row
-// itself is what is reported, and the 4473 it belongs to is worked out from there.
+// been started in another browser or long ago, so there may be no job for it here: each row
+// is passed on as it is read. The service worker picks out the ones that carry a response,
+// and the 4473 decides whether it is its own and what to write.
+//
+// A result page this tab has no job for (the check was cancelled, expired, or started
+// elsewhere) is passed on the same way.
 
 interface StatusRow {
   ntn: string;
@@ -763,28 +771,27 @@ function readStatusRows(): StatusRow[] {
   return rows;
 }
 
-/** Report each row that shows a final response, once, and say what became of it. */
-async function onStatus(): Promise<void> {
+/** Pass each check on, once per status it shows, and say what became of those with a response. */
+async function passOn(rows: StatusRow[], page: "list" | "result"): Promise<void> {
   const lines: string[] = [];
   let attention = false;
   let failed = false;
   let formTabId: number | undefined;
 
-  for (const row of readStatusRows()) {
-    const decision = NicsStatus.decide(row.status);
-    // Delayed is an initial response, recorded from the check's own result page.
-    if (decision.action !== "final" || decision.response === XRT.Q27cResponse.DELAYED || !row.ntn) continue;
-    const key = `${row.ntn}|${decision.response}`;
+  for (const row of rows) {
+    if (!row.ntn || !row.status) continue;
+    const key = `${row.ntn}|${NicsStatus.normalize(row.status)}`;
     if (state.statusSeen.has(key)) continue;
     state.statusSeen.add(key);
 
     let reply: NicsStatusRowReply;
     try {
-      reply = await send<NicsStatusRowReply>({ type: Msg.NICS_STATUS_ROW, ...row });
+      reply = await send<NicsStatusRowReply>({ type: Msg.NICS_STATUS_ROW, page, ...row });
     } catch {
       reply = { ok: false, error: "Extension not responding." };
     }
-    const who = `${row.name || row.ntn}: ${decision.response}`;
+    if (reply?.ok && reply.state === "none") continue; // no response in it yet
+    const who = `${row.name || row.ntn}: ${(reply?.ok && reply.response) || row.status}`;
     if (!reply || !reply.ok) {
       failed = true;
       lines.push(`${who} could not be passed on. ${reply?.error || ""}`.trim());
@@ -832,11 +839,13 @@ async function onStatus(): Promise<void> {
   }
   UI.banner({
     level: failed ? "error" : attention ? "warning" : "success",
-    title: "Check NTN Status",
+    title: page === "list" ? "Check NTN Status" : "NICS result",
     lines,
     actions,
   });
 }
+
+const onStatus = (): Promise<void> => passOn(readStatusRows(), "list");
 
 // ---------------------------------------------------------------------------
 // Delayed: residence-address modal (markup not captured yet; defensive)
@@ -997,7 +1006,14 @@ async function onResult(): Promise<void> {
   UI.unask(CHOOSER_ID);
   if (!state.job) await acquireJob("result", "result"); // e.g. the result page was reloaded
   const job = state.job;
-  if (!job) return;
+  if (!job) {
+    // Nobody here started this check: pass on what the page shows, like a Check NTN Status row.
+    const res = readResult();
+    if (res.lastName && res.firstName) {
+      await passOn([{ ntn: res.ntn, name: `${res.lastName}, ${res.firstName}`, created: "", status: res.status }], "result");
+    }
+    return;
+  }
   UI.pinTitle(`${job.name} - E-Check`);
   checkDelayedModal(job);
   await handleResult(job);

@@ -55,7 +55,6 @@ export const StorageKey = {
   /** Final responses waiting for their 4473 (see `HeldResult`). */
   RESULTS: "results",
   /** "NTN|response" of results a 4473 has taken, so a re-read of the same row is not held again. */
-  DELIVERED: "delivered",
 } as const;
 
 /**

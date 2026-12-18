@@ -116,7 +116,7 @@ function boot() {
     env.send({ type: "xrt/form/ready", formUrl: form(k).url }, { id: tabId, url: form(k).url });
   /** A row on the Check NTN Status page. */
   env.row = (status, extra = {}) =>
-    env.fromNics({ type: "xrt/nics/status-row", ntn: "ABC123XYZ", status, name: "TESTER, TEST E", created: "Dec 17, 2026 6:46:44 PM", ...extra }, 400);
+    env.fromNics({ type: "xrt/nics/status-row", page: "list", ntn: "ABC123XYZ", status, name: "TESTER, TEST E", created: "Dec 17, 2026 6:46:44 PM", ...extra }, 400);
   /** No 4473 takes a write that isn't addressed to it. */
   env.noMatch = () => ({ ok: false, code: "no-match", error: "This result is not for this 4473." });
   env.closeTab = async (tabId) => {
@@ -496,8 +496,8 @@ test("Q27.a + b are written as soon as there is an NTN; the final status adds Q2
   const env = boot();
   const { jobId } = await env.begin();
 
-  // No NTN on the page yet: nothing to write.
-  assert.equal((await env.result(jobId, "New", { ntn: "" })).wrote, false);
+  // The result page always has an NTN: without one, nothing is written and it is an error.
+  assert.equal((await env.result(jobId, "New", { ntn: "" })).ok, false);
   assert.equal(env.q27.length, 0);
 
   let res = await env.result(jobId, "New");
@@ -524,13 +524,14 @@ test("Q27.a + b are written as soon as there is an NTN; the final status adds Q2
   assert.equal(env.badge, "");
 });
 
-test("Open, Expired and no status write nothing", async () => {
+test("Open and Expired write nothing; a result page with no status is an error", async () => {
   const env = boot();
   const { jobId } = await env.begin();
-  for (const status of ["Open", "Expired", ""]) {
+  for (const status of ["Open", "Expired"]) {
     const res = await env.result(jobId, status);
     assert.equal(res.wrote, false, status);
   }
+  assert.equal((await env.result(jobId, "")).ok, false);
   assert.equal(env.q27.length, 0);
   assert.ok(env.job(jobId));
 });
@@ -728,10 +729,29 @@ test("a Check NTN Status result with no check on record is offered to the open 4
   assert.equal(env.q27.at(-1).tabId, 160);
   assert.equal(env.store.results, undefined);
 
-  // NICS showing that row again later is not news.
-  const count = env.q27.length;
-  assert.deepEqual(await env.row("Proceed"), { ok: true, state: "none" });
-  assert.equal(env.q27.length, count);
+  // NICS showing that row again is passed on again: the 4473 has it already and says so.
+  env.q27Reply = () => ({ ok: true, results: { q27a: "unchanged", q27b: "unchanged", q27c: "unchanged" } });
+  const again = await env.row("Proceed");
+  assert.equal(again.state, "sent");
+  assert.deepEqual(again.results, { q27a: "unchanged", q27b: "unchanged", q27c: "unchanged" });
+  assert.equal(env.store.results, undefined);
+});
+
+test("a result page with no job is passed on like a Check NTN Status row, Delayed included", async () => {
+  const env = boot();
+  env.formTabs = [150];
+  env.tabUrl[150] = form(3).url;
+  env.q27Reply = () => ({ ok: true, results: {}, asking: true });
+
+  // In the list, Delayed is a check still waiting; on a result page it is the response.
+  assert.deepEqual(await env.row("Delayed"), { ok: true, state: "none" });
+  const res = await env.row("Delayed", { page: "result", created: "" });
+  assert.equal(res.state, "asking");
+  const w = env.q27.at(-1);
+  assert.deepEqual(
+    { formUrl: w.formUrl, ntn: w.ntn, response: w.response, place: w.place, date: w.date },
+    { formUrl: undefined, ntn: "ABC123XYZ", response: "Delayed", place: "ask", date: undefined }
+  );
 });
 
 test("a 4473 that has to ask the user keeps the result held until they answer", async () => {

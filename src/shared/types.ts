@@ -145,7 +145,8 @@ export interface HeldResult {
   received: string;
   /**
    * "check": seen on the check's own result page, so it is the initial response (Q27.c).
-   * "status": seen on Check NTN Status, where the 4473 decides between Q27.c and Q27.d.
+   * "status": seen on Check NTN Status, or on a result page with no job behind it; the 4473
+   * decides between Q27.c and Q27.d.
    */
   source: "check" | "status";
   /** The 4473 it belongs to, when the check was started from one in this browser. */
@@ -293,13 +294,20 @@ export interface ResultSettledMsg {
   /** False: the user turned it down for this form (it stays held). */
   accepted: boolean;
 }
-/** NICS tab → SW: a row with a final status on the Check NTN Status page. */
+/**
+ * NICS tab → SW: a check NICS shows that this tab has no job for. Either a row of the Check
+ * NTN Status list, or a result page nobody here started. Sent as read; the service worker
+ * decides whether there is a response in it, and the 4473 whether to take it.
+ */
 export interface NicsStatusRowMsg {
   type: "xrt/nics/status-row";
+  /** Where it was read. In the list, Delayed is a check still waiting, not a response. */
+  page: "list" | "result";
   ntn: string;
   status: string;
+  /** "LAST, FIRST MIDDLE". */
   name: string;
-  /** The row's create date, as shown. */
+  /** The row's create date, as shown ("" on a result page). */
   created: string;
 }
 /** Popup → SW: drop a held result. */
