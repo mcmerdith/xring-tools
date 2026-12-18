@@ -54,7 +54,7 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 | `nics.dom` | page detection, filling each step, every test buyer through every step (checked field by field), auto-continue, chooser, result reporting, Check NTN Status rows, banner buttons | built bundle in jsdom against the stand-in NICS pages |
 | `fastbound.dom` | handshake, payload hand-off, the Dev Mode test-buyer chooser, restart prompt, Q27 write-back, the merged Replace/Keep question, Q27.c or Q27.d placement, matching a held result to the form | built bundle in jsdom against the stand-in 4473 |
 | `nics-sametab` | `window.open` wrapper | built bundle in jsdom |
-| `popup.dom` | popup job list, buttons, cancel, settings; options page | built pages in jsdom |
+| `popup.dom` | popup job list, buttons, cancel, settings; options page and its test-buyer list | built pages in jsdom |
 | `ui.dom` | banner, modal questions, Dev Mode strip, title pinning | imports `ui.ts` against a jsdom document |
 | `package` | what the zip contains and what stops it being built | runs the tool on made-up build folders |
 
@@ -570,6 +570,12 @@ settings are on a separate options page (below).
       usual (so a format problem still shows its error), then dropped. A modal says how the
       read went (the warnings, which hold field names only) and offers the **test buyers**;
       the one chosen becomes the Job.
+    - **No 4473 needed.** The options page lists the test buyers while Dev Mode is on; "Fill
+      into NICS" sends only the buyer's id (`TEST_START`). The SW accepts it from the
+      extension's own pages, in Dev Mode only, reads the buyer from its payload and opens NICS
+      with a Job that has no 4473 (`formUrl: ""`, `sourceTabId: -1`, `test: true`). This is
+      the way to test: a 4473 made for testing can never be deleted from FastBound and stays
+      in the A&D records. Such a Job is not tied to a form, so several can run at once.
     - **Test buyers** (`src/shared/test-buyers.ts`): made-up people, each a payload in
       FastBound's shape plus a Q20 and Q10, so they take the same path as real data. Between
       them they cover: full / initial-only / no / blank middle name; suffixes; birthplace as a

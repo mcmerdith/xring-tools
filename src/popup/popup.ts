@@ -133,7 +133,10 @@ function jobCard(job: PopupJobView): HTMLElement {
   });
   const form = el("button", "", "4473 tab");
   form.type = "button";
-  form.addEventListener("click", () => void focusTab(job.sourceTabId));
+  form.disabled = !job.hasForm; // a test buyer started from the options page has none
+  form.addEventListener("click", () => {
+    if (job.hasForm) void focusTab(job.sourceTabId);
+  });
   buttons.append(nics, form, confirmButton(job.id, "Cancel check", { type: Msg.JOB_CLEAR, jobId: job.id }));
   card.append(buttons);
   return card;

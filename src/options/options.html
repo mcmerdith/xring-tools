@@ -11,11 +11,22 @@
       <p class="muted">Advanced options. Everyday settings are in the toolbar popup.</p>
 
       <div id="devmode" class="devmode" role="alert" hidden>
-        <strong>DEV MODE is on.</strong> X-Ring Tools is set up for testing with made-up 4473s.
-        Do not use it for real background checks.
+        <strong>DEV MODE is on.</strong> X-Ring Tools fills NICS with made-up test buyers and
+        blocks submitting. Do not use it for real background checks.
       </div>
 
       <section id="flags"></section>
+
+      <section id="tests" hidden>
+        <h2>Test buyers</h2>
+        <p class="muted">
+          Made-up people for trying the autofill on NICS without a 4473. Choosing one opens NICS
+          and fills each step with that buyer. Finish is blocked: a test buyer is never
+          submitted.
+        </p>
+        <p id="test-error" class="error" role="alert" hidden></p>
+        <div id="test-buyers"></div>
+      </section>
     </main>
 
     <script src="options.js"></script>

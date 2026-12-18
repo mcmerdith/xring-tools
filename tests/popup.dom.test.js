@@ -6,6 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 
+import { TEST_BUYERS } from "../src/shared/test-buyers.ts";
+
 const BUILD = path.join(import.meta.dirname, "..", "build");
 const plain = (o) => JSON.parse(JSON.stringify(o));
 const tick = (ms = 20) => new Promise((r) => setTimeout(r, ms));
@@ -16,6 +18,8 @@ function job(over = {}) {
   return {
     id: "j1",
     buyerName: "Test E Tester IV",
+    test: false,
+    hasForm: true,
     warnings: [],
     written: { a: false, b: false, c: false },
     ntn: null,
@@ -71,6 +75,7 @@ async function open(t, page, { jobs = [], results = [], settings, currentTabId =
         if (m.type === "xrt/job/list") return { ok: true, jobs: plain(env.jobs), results: plain(env.results) };
         if (m.type === "xrt/result/clear") env.results = env.results.filter((r) => r.id !== m.resultId);
         if (m.type === "xrt/job/clear") env.jobs = env.jobs.filter((j) => j.id !== m.jobId);
+        if (m.type === "xrt/test/start" && env.testReply) return plain(env.testReply);
         return { ok: true };
       },
     },
@@ -375,4 +380,39 @@ test("popup with only a held result is not idle", async (t) => {
   assert.equal(p.doc.getElementById("idle").hidden, true);
   assert.equal(p.doc.getElementById("jobs").hidden, false);
   assert.equal(p.cards().length, 1);
+});
+
+test("popup: a test buyer started without a 4473 is tagged and has no 4473 tab to go to", async (t) => {
+  const p = await open(t, "popup", { jobs: [job({ buyerName: "Alex Jordan Sample", test: true, hasForm: false, sourceTabId: -1 })] });
+  const [card] = p.cards();
+  assert.match(text(card), /Alex Jordan Sample.*Test buyer/);
+  assert.equal(button(card, "4473 tab").disabled, true);
+  assert.equal(button(card, "NICS tab").disabled, false);
+});
+
+test("options page: test buyers show only in Dev Mode, and each starts a check by its id", async (t) => {
+  const off = await open(t, "options");
+  assert.equal(off.doc.getElementById("tests").hidden, true);
+
+  const p = await open(t, "options", { settings: { devMode: true } });
+  assert.equal(p.doc.getElementById("tests").hidden, false);
+  const rows = [...p.doc.querySelectorAll(".test-buyer")];
+  assert.deepEqual(rows.map((r) => r.querySelector(".name").textContent), TEST_BUYERS.map((b) => b.label));
+  assert.ok(rows.every((r) => r.querySelector(".covers").textContent.length > 20));
+
+  rows[3].querySelector("button").click();
+  await tick();
+  assert.deepEqual(p.sent.at(-1), { type: "xrt/test/start", buyerId: TEST_BUYERS[3].id }, "only the id is sent");
+  assert.equal(p.doc.getElementById("test-error").hidden, true);
+
+  // A refusal is shown on the page.
+  p.testReply = { ok: false, error: "5 background checks are already active." };
+  rows[0].querySelector("button").click();
+  await tick();
+  assert.equal(p.doc.getElementById("test-error").hidden, false);
+  assert.match(p.doc.getElementById("test-error").textContent, /already active/);
+
+  // Turning Dev Mode off hides them again.
+  await p.toggle("Dev Mode");
+  assert.equal(p.doc.getElementById("tests").hidden, true);
 });

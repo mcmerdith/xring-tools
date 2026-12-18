@@ -104,6 +104,7 @@ export interface Job {
    * found or reopened for the write-back), and the 4473's form URL (origin + path).
    */
   sourceTabId: number;
+  /** "" (and `sourceTabId` -1) for a test buyer started from the options page: no 4473. */
   formUrl: string;
   /** A tab the extension opened to bring a closed 4473 back; not opened twice. */
   reopenedTabId?: number;
@@ -195,6 +196,8 @@ export interface PopupJobView {
   buyerName: string;
   /** A made-up Dev Mode buyer. */
   test: boolean;
+  /** False for a test buyer started from the options page: there is no 4473. */
+  hasForm: boolean;
   warnings: Warning[];
   written: Written;
   ntn: string | null;
@@ -231,6 +234,12 @@ export interface JobStartMsg {
   restart?: boolean;
   /** A made-up Dev Mode buyer: never to be submitted to NICS or written to the 4473. */
   test?: boolean;
+}
+/** Options page → SW (Dev Mode only): start a check with a made-up buyer and no 4473. */
+export interface TestStartMsg {
+  type: "xrt/test/start";
+  /** A `TestBuyer.id` from shared/test-buyers.ts. */
+  buyerId: string;
 }
 /** Popup → SW. */
 export interface JobListMsg {
@@ -336,6 +345,7 @@ export interface TabFocusMsg {
 
 export type Message =
   | JobStartMsg
+  | TestStartMsg
   | JobListMsg
   | JobClearMsg
   | JobClaimMsg

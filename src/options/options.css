@@ -54,3 +54,28 @@ h1 .muted {
 .flag input { margin: 4px 0 0; grid-row: span 2; }
 .flag .name { font-weight: 600; }
 .flag .help { color: var(--muted); font-size: 13px; }
+
+#tests {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 8px;
+}
+
+#tests h2 {
+  font-size: 16px;
+  margin: 8px 0 4px;
+}
+
+.test-buyer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  column-gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.test-buyer .name { font-weight: 600; }
+.test-buyer .covers { color: var(--muted); font-size: 13px; }
+.test-buyer button { font: inherit; padding: 6px 12px; cursor: pointer; }
+.error { color: var(--bad); }

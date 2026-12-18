@@ -5,6 +5,7 @@
 /** Messages exchanged between extension contexts (chrome.runtime / chrome.tabs). */
 export const Msg = {
   /** fastbound.ts → SW: buyer data captured, start a job and open NICS. */
+  TEST_START: "xrt/test/start",
   JOB_START: "xrt/job/start",
   /** popup → SW: the active jobs (names and progress, no buyer records). */
   JOB_LIST: "xrt/job/list",

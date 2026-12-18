@@ -37,12 +37,15 @@ function boot() {
     alarms: {},
     badge: "",
     listeners: {},
+    settings: {}, // chrome.storage.local: the feature flags
   };
   const on = (name) => ({ addListener: (fn) => (env.listeners[name] = fn) });
 
   const chrome = {
     runtime: { id: EXT, onMessage: on("message") },
     storage: {
+      local: { get: async () => ({ settings: plain(env.settings) }), set: async () => {} },
+      onChanged: on("storage"),
       session: {
         setAccessLevel: async () => {},
         get: async (k) => (k in store ? { [k]: plain(store[k]) } : {}),
@@ -834,4 +837,64 @@ test("an ordinary check is not marked as a test", async () => {
   assert.equal(env.job(jobId).test, undefined);
   assert.equal((await env.claim(tabId)).job.test, undefined);
   assert.equal((await env.list())[0].test, false);
+});
+
+// ---------------------------------------------------------------------------
+// Test buyers from the options page (Dev Mode)
+
+const OPTIONS_TAB = { id: 500, index: 7, url: `chrome-extension://${EXT}/options/options.html` };
+const startTest = (env, buyerId, sender = { tab: OPTIONS_TAB, url: OPTIONS_TAB.url }) =>
+  new Promise((resolve) => env.listeners.message({ type: "xrt/test/start", buyerId }, { id: EXT, ...sender }, (r) => resolve(plain(r))));
+
+test("Dev Mode: the options page starts a check with a made-up buyer and no 4473", async () => {
+  const env = boot();
+  env.settings = { devMode: true };
+  const res = await startTest(env, "alien");
+  assert.equal(res.ok, true);
+  assert.deepEqual(plain(env.tabsCreated), [{ url: "https://www.cjis.gov/nics/PRServletSSO", index: 8, openerTabId: 500 }]);
+
+  const job = env.job(res.jobId);
+  assert.deepEqual({ test: job.test, formUrl: job.formUrl, sourceTabId: job.sourceTabId }, { test: true, formUrl: "", sourceTabId: -1 });
+  // Read from its payload here, the way the 4473 page reads a real one.
+  assert.deepEqual([job.buyer.lastName, job.buyer.citizenship], ["Specimen", "F"]);
+  assert.deepEqual(job.buyer.arn, { type: "AR", number: "A012345678", sanitized: true });
+
+  // The NICS tab opened for it takes it, marked as a test.
+  const claim = await env.claim(job.openedTabId);
+  assert.deepEqual([claim.job.id, claim.job.test], [res.jobId, true]);
+  const [view] = await env.list();
+  assert.deepEqual({ test: view.test, hasForm: view.hasForm }, { test: true, hasForm: false });
+
+  // Several at once are fine (no 4473 to be "the same"), up to the usual limit.
+  for (const id of ["citizen", "nmn", "i94", "names"]) assert.equal((await startTest(env, id)).ok, true);
+  assert.deepEqual({ ok: false, code: "limit" }, (({ ok, code }) => ({ ok, code }))(await startTest(env, "gaps")));
+});
+
+test("test buyers are refused outside Dev Mode, from other pages, and for unknown ids", async () => {
+  const env = boot();
+  assert.match((await startTest(env, "citizen")).error, /only available in Dev Mode/);
+
+  env.settings = { devMode: true };
+  assert.equal((await startTest(env, "nobody")).ok, false);
+  // A FastBound or NICS page can't ask for one.
+  assert.equal((await startTest(env, "citizen", { tab: form().tab, url: form().url })).error, "Not allowed.");
+  assert.equal((await startTest(env, "citizen", { tab: { id: 201, url: NICS_URL }, url: NICS_URL })).error, "Not allowed.");
+  assert.equal((await startTest(env, "citizen", {})).error, "Not allowed.");
+  assert.equal(env.store.jobs, undefined);
+  assert.equal(env.tabsCreated.length, 0);
+});
+
+test("a 4473 loading or a NICS result never matches a test buyer that has no 4473", async () => {
+  const env = boot();
+  env.settings = { devMode: true };
+  const { jobId } = await startTest(env, "citizen");
+  const tabId = env.job(jobId).openedTabId;
+  await env.claim(tabId);
+
+  await env.formReady(0, 100);
+  assert.equal(env.q27.length, 0);
+  const res = await env.result(jobId, "Proceed", {}, tabId);
+  assert.equal(res.ok, false);
+  assert.equal(env.q27.length, 0);
+  assert.equal(env.tabsCreated.length, 1, "no 4473 is ever opened for it");
 });

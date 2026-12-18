@@ -19,6 +19,8 @@
 import * as XRT from "../shared/xrt.ts";
 import * as Buyer from "../shared/buyer.ts";
 import * as NicsStatus from "../shared/nics-status.ts";
+import * as Settings from "../shared/settings.ts";
+import { TEST_BUYERS } from "../shared/test-buyers.ts";
 import { errorText } from "../shared/messaging.ts";
 import type {
   Failure,
@@ -50,6 +52,7 @@ import type {
   ResultOpenMsg,
   ResultSettledMsg,
   TabFocusMsg,
+  TestStartMsg,
   Warning,
 } from "../shared/types.ts";
 
@@ -168,40 +171,50 @@ async function startJob(msg: JobStartMsg, sender: Sender): Promise<JobStartReply
   if (existing && msg.restart !== true) {
     return { ok: false, code: "in-progress", error: "A NICS check is in progress for this 4473." };
   }
-  if (!existing && jobs.length >= XRT.MAX_JOBS) {
-    return {
-      ok: false,
-      code: "limit",
-      error: `${XRT.MAX_JOBS} background checks are already active. Finish or cancel one in the X-Ring Tools popup first.`,
-    };
-  }
+  if (!existing && jobs.length >= XRT.MAX_JOBS) return TOO_MANY;
   // A restart replaces the job: the NICS tab that had the old one is told it is stale.
   const others = jobs.filter((j) => j !== existing);
-
-  const now = Date.now();
-  const job: Job = {
-    id: crypto.randomUUID(),
-    createdAt: now,
-    expiresAt: now + TTL_MS,
+  const job = newJob({
     sourceTabId: tab.id,
     formUrl: msg.formUrl,
     buyer: msg.buyer,
     warnings: cleanWarnings(msg.warnings),
+    ...(msg.test === true && { test: true }),
+  });
+  const reply = await openNicsFor(job, others, tab);
+  if (reply.ok) XRT.log(existing ? "Job restarted" : "Job started", job.id);
+  return reply;
+}
+
+const TOO_MANY: Failure = {
+  ok: false,
+  code: "limit",
+  error: `${XRT.MAX_JOBS} background checks are already active. Finish or cancel one in the X-Ring Tools popup first.`,
+};
+
+function newJob(fields: Pick<Job, "sourceTabId" | "formUrl" | "buyer" | "warnings" | "test">): Job {
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(),
+    createdAt: now,
+    expiresAt: now + TTL_MS,
     openedTabId: null,
     nicsTabId: null,
     submitted: false,
     written: { a: false, b: false, c: false },
     ntn: null,
-    ...(msg.test === true && { test: true }),
+    ...fields,
   };
+}
 
+/** Store a new job beside `others` and open the NICS tab for it, next to `opener`. */
+async function openNicsFor(job: Job, others: Job[], opener: chrome.tabs.Tab | undefined): Promise<JobStartReply> {
   // Save before opening NICS, so the job is there whenever the new tab asks for it.
   await saveJobs([...others, job]);
   try {
     const nicsTab = await chrome.tabs.create({
       url: XRT.NICS_START_URL, // fixed; never a page-supplied URL
-      index: tab.index + 1,
-      openerTabId: tab.id,
+      ...(opener?.id !== undefined && { index: opener.index + 1, openerTabId: opener.id }),
     });
     job.openedTabId = nicsTab.id ?? null;
   } catch {
@@ -209,8 +222,30 @@ async function startJob(msg: JobStartMsg, sender: Sender): Promise<JobStartReply
     return { ok: false, error: "Could not open the NICS tab." };
   }
   await saveJobs([...others, job]);
-  XRT.log(existing ? "Job restarted" : "Job started", job.id);
   return { ok: true, jobId: job.id };
+}
+
+/** No 4473: a test buyer started from the options page. */
+const NO_FORM = { sourceTabId: -1, formUrl: "" } as const;
+
+/**
+ * Dev Mode, from the options page: start a check with one of the made-up buyers and no 4473
+ * at all (a 4473 made for testing can never be deleted from FastBound). The buyer is read
+ * here from its payload, the way a real one is on the 4473 page.
+ */
+async function startTestJob(msg: TestStartMsg, sender: Sender): Promise<JobStartReply> {
+  if (!(sender.url || "").startsWith(`chrome-extension://${chrome.runtime.id}/`)) return NOT_ALLOWED;
+  if (!(await Settings.load()).devMode) return { ok: false, error: "Test buyers are only available in Dev Mode." };
+  const chosen = TEST_BUYERS.find((t) => t.id === msg.buyerId);
+  if (!chosen) return { ok: false, error: "Unknown test buyer." };
+  const jobs = await loadJobs();
+  if (jobs.length >= XRT.MAX_JOBS) return TOO_MANY;
+
+  const { buyer, warnings } = Buyer.normalize(chosen.payload, chosen.scraped);
+  const job = newJob({ ...NO_FORM, buyer, warnings, test: true });
+  const reply = await openNicsFor(job, jobs, sender.tab);
+  if (reply.ok) XRT.log("Test job started", job.id);
+  return reply;
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +263,7 @@ async function listJobs(sender: Sender): Promise<JobListReply> {
         id: job.id,
         buyerName: Buyer.displayName(job.buyer),
         test: job.test === true,
+        hasForm: !!job.formUrl,
         warnings: job.warnings,
         written: job.written,
         ntn: job.ntn,
@@ -788,6 +824,8 @@ function handle(msg: Message, sender: Sender): Promise<Reply> | undefined {
   switch (msg.type) {
     case Msg.JOB_START:
       return startJob(msg, sender);
+    case Msg.TEST_START:
+      return startTestJob(msg, sender);
     case Msg.JOB_LIST:
       return listJobs(sender);
     case Msg.JOB_CLEAR:
@@ -819,6 +857,7 @@ function handle(msg: Message, sender: Sender): Promise<Reply> | undefined {
 
 const HANDLED = new Set<string>([
   Msg.JOB_START,
+  Msg.TEST_START,
   Msg.JOB_LIST,
   Msg.JOB_CLEAR,
   Msg.JOB_CLAIM,
