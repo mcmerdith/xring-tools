@@ -120,6 +120,8 @@ export interface Job {
   nicsTabId: number | null;
   /** The search reached the NICS result page. */
   submitted: boolean;
+  /** A made-up Dev Mode buyer (see shared/test-buyers.ts): never submitted, never written back. */
+  test?: boolean;
   written: Written;
   ntn: string | null;
   status?: string;
@@ -177,6 +179,8 @@ export interface NicsJobView {
   warnings: Warning[];
   /** This buyer's search already reached the result page. */
   submitted: boolean;
+  /** A made-up Dev Mode buyer: the NICS tab blocks submitting it. */
+  test?: boolean;
 }
 
 /** A job a NICS tab may pick when several are waiting: the buyer's name only. */
@@ -189,6 +193,8 @@ export interface JobChoice {
 export interface PopupJobView {
   id: string;
   buyerName: string;
+  /** A made-up Dev Mode buyer. */
+  test: boolean;
   warnings: Warning[];
   written: Written;
   ntn: string | null;
@@ -223,6 +229,8 @@ export interface JobStartMsg {
   formUrl: string;
   /** Replace this 4473's check that is in progress (the user confirmed). */
   restart?: boolean;
+  /** A made-up Dev Mode buyer: never to be submitted to NICS or written to the 4473. */
+  test?: boolean;
 }
 /** Popup → SW. */
 export interface JobListMsg {

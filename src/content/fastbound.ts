@@ -185,7 +185,7 @@ function offerTestBuyers(parsed: Warning[]): void {
         label: t.label,
         onClick: () => {
           const { buyer, warnings } = Buyer.normalize(t.payload, t.scraped);
-          void startJob(buyer, warnings, false);
+          void startJob(buyer, warnings, false, true);
         },
       })),
       { label: "Cancel" },
@@ -199,7 +199,7 @@ const RESTART_ID = "restart-check";
  * Hand the buyer to the service worker, which opens NICS. One check per 4473: if this one
  * already has a check, the service worker says so, and the user decides (or is told why not).
  */
-async function startJob(buyer: BuyerRecord, warnings: Warning[], restart: boolean): Promise<void> {
+async function startJob(buyer: BuyerRecord, warnings: Warning[], restart: boolean, test = false): Promise<void> {
   try {
     const res = await send<JobStartReply>({
       type: Msg.JOB_START,
@@ -207,6 +207,7 @@ async function startJob(buyer: BuyerRecord, warnings: Warning[], restart: boolea
       warnings,
       formUrl: window.location.origin + window.location.pathname,
       ...(restart && { restart }),
+      ...(test && { test }),
     });
     if (res && !res.ok && res.code === "in-progress") {
       UI.ask({
@@ -214,7 +215,7 @@ async function startJob(buyer: BuyerRecord, warnings: Warning[], restart: boolea
         title: "A NICS check is in progress for this 4473.",
         lines: ["Restart the check with the current 4473 data?"],
         actions: [
-          { label: "Restart the check", primary: true, onClick: () => void startJob(buyer, warnings, true) },
+          { label: "Restart the check", primary: true, onClick: () => void startJob(buyer, warnings, true, test) },
           { label: "Keep the current check" },
         ],
       });

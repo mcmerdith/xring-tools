@@ -580,7 +580,12 @@ settings are on a separate options page (below).
       to be left to the user at once.
     - The UPIN is not filled (NICS checks UPINs against its database), and the Subject Data
       banner notes this.
-    - Never submit a test buyer: stop at Verify.
+    - **Submitting is blocked** (`lockFinish` / `guardFinish` in `nics.ts`). While Dev Mode is
+      on, or the tab's Job is a test buyer (`job.test`, which outlives Dev Mode being turned
+      off), NICS's Finish button is disabled, re-disabled whenever the page changes, and a
+      click on it is stopped before the page sees it. The Verify banner says so.
+    - A test buyer's Job is marked `test`: the popup tags it, and the SW refuses to write
+      anything to the 4473 for it should a result ever be reported.
     - Add future test-only behavior behind this same flag.
 
 ## Manifest

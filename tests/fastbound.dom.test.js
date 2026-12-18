@@ -544,6 +544,7 @@ test("Dev Mode: the 4473's data is read and discarded, and a made-up buyer is se
   const m = plain(sent[0]);
   assert.equal(m.type, "xrt/job/start");
   assert.equal(m.formUrl, FORM_URL);
+  assert.equal(m.test, true, "marked as a test buyer");
   assert.deepEqual([m.buyer.lastName, m.buyer.firstName], ["Specimen", "Lucia"]);
   assert.deepEqual(m.buyer.arn, { type: "AR", number: "A012345678", sanitized: true });
   assert.equal(m.buyer.residence.street, "100 Example Way", "the test buyer's own address, not the 4473's");

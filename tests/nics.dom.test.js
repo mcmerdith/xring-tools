@@ -789,6 +789,13 @@ const middleNameRules = (w) =>
     }
   });
 
+/** The page behaviour a clean fill depends on, all together. */
+const likeNics = (w) => {
+  showFields(w);
+  enableNumbers(w);
+  middleNameRules(w);
+};
+
 const placeCodeOf = (v) => (/^[A-Z]{2}$/.test(v) ? v : CountryCodes.codeFor(v));
 
 function checkMiddle(doc, b, sel) {
@@ -882,11 +889,7 @@ for (const t of TEST_BUYERS) {
       const { buyer, warnings } = Buyer.normalize(t.payload, t.scraped);
       const { window, doc } = load(fixture(pageFor(buyer)), {
         job: { id: "j1", buyer, warnings, submitted: false },
-        setup: (w) => {
-          showFields(w);
-          enableNumbers(w);
-          middleNameRules(w);
-        },
+        setup: likeNics,
       });
       const banner = await waitForFill(window, title);
       CHECK[step](doc, buyer, banner);
@@ -906,4 +909,63 @@ test("Dev Mode: a test buyer's UPIN is not filled, and the banner says so", asyn
   const banner = await waitForFill(window, "Subject Data");
   assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), "");
   assert.match(banner, /UPIN: not filled \(Dev Mode\)/);
+});
+
+// ---------------------------------------------------------------------------
+// Dev Mode never submits
+
+const finishButton = (doc) => [...doc.querySelectorAll("button")].find((b) => b.textContent.replace(/\s+/g, "") === "Finish");
+
+/** Click Finish the way the page would see it, and say whether the page's own handler ran. */
+function clickFinish(window) {
+  let reached = false;
+  const onPage = () => (reached = true);
+  window.document.addEventListener("click", onPage);
+  finishButton(window.document).dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  window.document.removeEventListener("click", onPage);
+  return reached;
+}
+
+test("Dev Mode: Finish is disabled, and a click on it never reaches NICS", async () => {
+  const { window, doc } = load(fixture("verify"), { job: makeJob(), settings: { devMode: true }, setup: likeNics });
+  const banner = await waitForFill(window, "Verify");
+  assert.match(banner, /Dev Mode: review only, Finish is blocked/);
+  assert.doesNotMatch(banner, /click Finish/);
+  assert.equal(finishButton(doc).disabled, true);
+
+  // Even if the page switches the button back on.
+  finishButton(doc).disabled = false;
+  assert.equal(clickFinish(window), false);
+  assert.match(bannerText(window), /Dev Mode: submitting to NICS is blocked/);
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(finishButton(doc).disabled, true, "and it is switched off again");
+});
+
+test("a test buyer cannot be submitted even after Dev Mode is turned off", async () => {
+  const { window, doc } = load(fixture("verify"), { job: { ...makeJob(), test: true }, setup: likeNics });
+  await waitForFill(window, "Verify");
+  assert.equal(finishButton(doc).disabled, true);
+  finishButton(doc).disabled = false;
+  assert.equal(clickFinish(window), false);
+});
+
+test("Dev Mode with no job on the page still blocks Finish", async () => {
+  const { window, doc } = load(fixture("verify"), { settings: { devMode: true } });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(finishButton(doc).disabled, true);
+  finishButton(doc).disabled = false;
+  assert.equal(clickFinish(window), false);
+});
+
+test("outside Dev Mode, Finish is left alone", async () => {
+  const { window, doc } = load(fixture("verify"), { job: makeJob(), setup: likeNics });
+  const banner = await waitForFill(window, "Verify");
+  assert.match(banner, /Review, then click Finish/);
+  assert.equal(finishButton(doc).disabled, false);
+  assert.equal(clickFinish(window), true);
+  // Other buttons are never touched, in Dev Mode or not.
+  const dev = load(fixture("subject"), { job: makeJob(), settings: { devMode: true } });
+  await waitForFill(dev.window, "Subject Data");
+  const cont = [...dev.doc.querySelectorAll("button")].find((b) => b.textContent.replace(/\s+/g, "") === "Continue");
+  assert.equal(cont.disabled, false);
 });

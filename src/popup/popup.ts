@@ -101,6 +101,7 @@ function jobCard(job: PopupJobView): HTMLElement {
   const card = el("div", current ? "job current" : "job");
   const head = el("div", "head");
   head.append(el("span", "name", job.buyerName || "(no name)"));
+  if (job.test) head.append(el("span", "tag waiting", "Test buyer"));
   if (current) head.append(el("span", "tag current", "This tab"));
   else if (isWaiting(job)) head.append(el("span", "tag waiting", "Waiting"));
   card.append(head);

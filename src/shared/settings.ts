@@ -49,7 +49,7 @@ export const FLAGS: readonly Flag[] = Object.freeze([
     key: "devMode",
     page: "options",
     label: "Dev Mode",
-    help: "For testing only. \"NICS Web\" reads the 4473's data, discards it, and offers made-up test buyers to fill into NICS instead. Skips the UPIN (NICS checks UPINs against its database). Never use it for real background checks.",
+    help: "For testing only. \"NICS Web\" reads the 4473's data, discards it, and offers made-up test buyers to fill into NICS instead. The Finish button on NICS is blocked, so a test buyer cannot be submitted, and the UPIN is skipped (NICS checks UPINs against its database). Never use it for real background checks.",
     default: false,
   },
 ]);

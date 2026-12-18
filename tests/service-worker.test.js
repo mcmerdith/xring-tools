@@ -812,3 +812,26 @@ test("a Check NTN Status result for a check started here goes to that check's 44
   assert.equal(env.store.jobs, undefined);
   assert.equal(env.store.results, undefined);
 });
+
+test("a Dev Mode test buyer is marked for the NICS tab and the popup, and is never written to the 4473", async () => {
+  const env = boot();
+  const started = await env.start(0, { test: true });
+  assert.equal(started.ok, true);
+  const tabId = env.job(started.jobId).openedTabId;
+  const claim = await env.claim(tabId);
+  assert.equal(claim.job.test, true);
+  assert.equal((await env.list())[0].test, true);
+
+  const res = await env.result(started.jobId, "Proceed", {}, tabId);
+  assert.deepEqual({ ok: res.ok, error: res.error }, { ok: false, error: "This is a Dev Mode test buyer. Nothing is written to the 4473." });
+  assert.equal(env.q27.length, 0);
+  assert.equal(env.results().length, 0);
+});
+
+test("an ordinary check is not marked as a test", async () => {
+  const env = boot();
+  const { jobId, tabId } = await env.begin();
+  assert.equal(env.job(jobId).test, undefined);
+  assert.equal((await env.claim(tabId)).job.test, undefined);
+  assert.equal((await env.list())[0].test, false);
+});

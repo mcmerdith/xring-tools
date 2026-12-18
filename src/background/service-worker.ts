@@ -192,6 +192,7 @@ async function startJob(msg: JobStartMsg, sender: Sender): Promise<JobStartReply
     submitted: false,
     written: { a: false, b: false, c: false },
     ntn: null,
+    ...(msg.test === true && { test: true }),
   };
 
   // Save before opening NICS, so the job is there whenever the new tab asks for it.
@@ -226,6 +227,7 @@ async function listJobs(sender: Sender): Promise<JobListReply> {
       (job): PopupJobView => ({
         id: job.id,
         buyerName: Buyer.displayName(job.buyer),
+        test: job.test === true,
         warnings: job.warnings,
         written: job.written,
         ntn: job.ntn,
@@ -320,7 +322,13 @@ async function claimJob(msg: JobClaimMsg, sender: Sender): Promise<JobClaimReply
   const tabId = sender.tab?.id;
   if (!fromNics(sender) || tabId === undefined) return NOT_ALLOWED;
 
-  const view = (job: Job): NicsJobView => ({ id: job.id, buyer: job.buyer, warnings: job.warnings, submitted: job.submitted });
+  const view = (job: Job): NicsJobView => ({
+    id: job.id,
+    buyer: job.buyer,
+    warnings: job.warnings,
+    submitted: job.submitted,
+    ...(job.test && { test: true }),
+  });
 
   const jobs = await loadJobs();
   const bound = jobs.find((j) => j.nicsTabId === tabId);
@@ -415,6 +423,10 @@ async function onNicsResult(msg: NicsResultMsg, sender: Sender): Promise<NicsRes
   const ref = await jobForNicsMessage(msg, sender);
   if (isFailure(ref)) return ref;
   const { jobs, job } = ref;
+
+  // The NICS tab blocks submitting a test buyer; should a result show up for one all the same,
+  // it goes nowhere near the 4473.
+  if (job.test) return { ok: false, error: "This is a Dev Mode test buyer. Nothing is written to the 4473." };
 
   // Sanity check: the result page must name the buyer, and the names must match.
   const b = job.buyer;

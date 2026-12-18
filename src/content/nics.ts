@@ -58,6 +58,8 @@ interface TabJob {
   residence: Residence;
   /** The full record, until the search is submitted; null after (SSN, DOB and IDs let go). */
   record: BuyerRecord | null;
+  /** A made-up Dev Mode buyer: its search must never be submitted. */
+  test: boolean;
 }
 
 const state = {
@@ -471,10 +473,12 @@ function reportBanner(step: Step, results: F.Report[], continuing: boolean): voi
   const problems = results.filter(isProblem);
   const infos = results.filter((x) => x.status === "info");
   const filled = results.filter((x) => x.status === "ok" || x.status === "unchanged").length;
+  let next = "Review, then click Continue.";
+  if (step === "verify") next = submissionBlocked() ? "Dev Mode: review only, Finish is blocked." : "Review, then click Finish.";
   let title: string;
-  if (problems.length) title = `${STEP_TITLE[step]}: ${problems.length} field(s) need your attention. Review, then click Continue.`;
+  if (problems.length) title = `${STEP_TITLE[step]}: ${problems.length} field(s) need your attention. ${next}`;
   else if (continuing) title = `${STEP_TITLE[step]} filled (${filled} fields). Continuing...`;
-  else title = `${STEP_TITLE[step]} filled (${filled} fields). Review, then click ${step === "verify" ? "Finish" : "Continue"}.`;
+  else title = `${STEP_TITLE[step]} filled (${filled} fields). ${next}`;
   UI.banner({
     level: problems.length ? "warning" : "success",
     title,
@@ -522,6 +526,49 @@ function dropJob(): void {
 function continueButton(): HTMLButtonElement | undefined {
   return F.$$<HTMLButtonElement>("button").find(
     (b) => (b.textContent || "").replace(/\s+/g, "").toLowerCase() === "continue" && !b.disabled && F.isVisible(b)
+  );
+}
+
+// --- No submitting in Dev Mode ---
+//
+// A made-up buyer must never reach the FBI. While Dev Mode is on, or this tab's job is a test
+// buyer (even if Dev Mode has been turned off since), Finish is disabled and a click on it,
+// however it is made, goes no further than this script.
+
+const submissionBlocked = (): boolean => state.settings.devMode || !!state.job?.test;
+const isFinish = (b: Element): boolean => (b.textContent || "").replace(/\s+/g, "").toLowerCase() === "finish";
+const LOCKED = "data-xrt-locked";
+
+/** Disable NICS's Finish button while submitting is blocked, and give it back afterwards. */
+function lockFinish(): void {
+  const blocked = submissionBlocked();
+  for (const b of F.$$<HTMLButtonElement>("button")) {
+    if (blocked && isFinish(b) && !b.disabled) {
+      b.disabled = true;
+      b.setAttribute(LOCKED, "");
+    } else if (!blocked && b.hasAttribute(LOCKED)) {
+      b.disabled = false;
+      b.removeAttribute(LOCKED);
+    }
+  }
+}
+
+/** The page may re-enable or replace the button: stop the click itself as well. */
+function guardFinish(): void {
+  window.addEventListener(
+    "click",
+    (e) => {
+      const button = e.target instanceof Element ? e.target.closest("button") : null;
+      if (!button || !isFinish(button) || !submissionBlocked()) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      UI.banner({
+        level: "error",
+        title: "Dev Mode: submitting to NICS is blocked.",
+        lines: ["A test buyer must never be submitted. Close this search when you are done checking it."],
+      });
+    },
+    true
   );
 }
 
@@ -935,10 +982,12 @@ function takeJob(view: NicsJobView): void {
     residence: buyer.residence,
     // Already submitted (its result page is showing): never fill this buyer again.
     record: submitted ? null : buyer,
+    test: view.test === true,
   };
   state.filled.clear();
   state.lastResultKey = "";
   state.delayedModalHandled = false;
+  lockFinish(); // a test buyer's search can't be submitted
 }
 
 /** Several checks are waiting: ask which buyer this search is for. Nothing is filled meanwhile. */
@@ -1024,6 +1073,7 @@ async function evaluate(): Promise<void> {
     state.dirty = true;
     return;
   }
+  lockFinish();
   const page = detectPage();
   if (page.kind === "other") {
     state.asked = null;
@@ -1050,9 +1100,11 @@ function applySettings(s: Settings.Settings): void {
   // Tell the MAIN-world same-tab script (nics-sametab.ts) whether it's enabled.
   document.documentElement.setAttribute("data-xrt-same-tab", s.nicsSameTab ? "on" : "off");
   UI.devModeStrip(s.devMode);
+  lockFinish();
 }
 
 async function init(): Promise<void> {
+  guardFinish();
   Settings.onChange(applySettings);
   applySettings(await Settings.load());
 
