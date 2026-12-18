@@ -257,8 +257,9 @@ FastBound sends `NMN` as the middle-name text.
     happen; the choice is required and replaces Q27.c.
 - **Whose result is it** (`writeQ27`). A write addressed to this form's URL is taken. One with
   no URL (a Check NTN Status row with no Job behind it) is taken if Q27.b holds its NTN;
-  otherwise, if the name matches the buyer on the page (`sameSubject`: same words in any
-  order, initials ignored), the 4473 asks "Is this result for this 4473?" first; otherwise it
+  otherwise, if the name matches the buyer on the page (`sameSubject`: NICS lists
+  "LAST, FIRST MIDDLE"; the last and first names must both be in the 4473's name, initials
+  ignored), the 4473 asks "Is this result for this 4473?" first; otherwise it
   answers `code: "no-match"` and the result stays held.
 - **Every write carries everything known so far** (date, NTN, and the response once final),
   not only what is new: the 4473 page may have been reloaded or reopened since the last write,
@@ -465,8 +466,11 @@ those too on a final status.
 
 ### Check NTN Status page
 
-Lists every check whose response hasn't been retrieved, including ones started on another
-machine or long after their Job expired. Capture: `reference/E-Check Status Retrieval.html`.
+Lists every check whose response hasn't been retrieved (status New, Delayed or Open),
+including ones started on another machine or long after their Job expired. Capture:
+`reference/E-Check Status Retrieval.html`. **A retrieved row shows its final status once**: it
+is gone after a refresh, and the response can then only be found by looking the NTN up. That
+is why a response read here is held until it is on a 4473.
 
 - **Detected** by a row button `[data-node-id=ECheckRetrieveInfoButton]`, before the result
   page (the list contains the result page's markers too).
@@ -564,12 +568,10 @@ settings are on a separate options page (below).
    never been seen).
 3. Whether a new search can start in a NICS tab without a page load. Either way is handled (a
    Job is asked for whenever a new search form shows), but it has not been watched live.
-4. Check NTN Status, subject name: the capture's name cell was redacted, so its format is
-   unknown. Matching ignores word order and initials to allow for "LAST, FIRST M"; confirm
-   against a real row. (FastBound's API has no NTN and returns no 4473 ID, so it can't supply
-   the link between a row and a 4473.)
-5. Q27.c "may be transferred on" date (`#Q27C_NicsResponseDelayedDateMayBeTransferred`) is not
-   filled on a Delayed response. The Check NTN Status row has a Brady Transfer Date; whether to
-   use it is undecided.
-6. Whether a row stays on Check NTN Status after its response is retrieved, or disappears at
-   once. Rows are read whenever the list changes, so a brief appearance should be enough.
+4. A retrieved row on Check NTN Status has not been captured; the row markup is assumed to stay
+   the same when its status changes. (FastBound's API has no NTN and returns no 4473 ID, so it
+   can't supply the link between a row and a 4473.)
+
+Decided: Q27.c's "may be transferred on" date (`#Q27C_NicsResponseDelayedDateMayBeTransferred`)
+is never filled. It isn't required and Delaware's own Brady rules apply, so it is the user's to
+enter.

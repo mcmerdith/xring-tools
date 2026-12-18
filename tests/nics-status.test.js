@@ -34,6 +34,14 @@ test("sameSubject compares the words of two spellings of a name", () => {
   assert.equal(S.sameSubject("DOE, JOHN Q", "John Quincy Doe"), true);
   assert.equal(S.sameSubject("Test E Tester IV", "TESTER, TEST"), true);
   assert.equal(S.sameSubject("JOHN DOE", "John Doe"), true);
+  // NICS: LAST, FIRST MIDDLE. The 4473 may have only the middle initial, and a suffix.
+  assert.equal(S.sameSubject("TESTER, TEST EDWARD", "Test E Tester IV"), true);
+  assert.equal(S.sameSubject("Test E Tester IV", "TESTER, TEST EDWARD"), true);
+  assert.equal(S.sameSubject("VAN DYKE, MARY ANN", "Mary A Van Dyke"), true);
+  assert.equal(S.sameSubject("SMITH-JONES, MARY", "Mary Smith-Jones"), true);
+  assert.equal(S.sameSubject("TESTER, EDWARD TEST", "Test E Tester IV"), false, "the first name must match");
+  assert.equal(S.sameSubject("DOE, JOHN", "John Smith"), false);
+  assert.equal(S.sameSubject("DOE, J", "John Doe"), false, "an initial is not a first name");
   assert.equal(S.sameSubject("JOHN DOE", "Jane Doe"), false);
   assert.equal(S.sameSubject("DOE", "John Doe"), false, "one word is not enough");
   assert.equal(S.sameSubject("", ""), false);

@@ -50,15 +50,29 @@ export function ntnLooksValid(ntn: unknown): boolean {
 }
 
 /**
- * Do two spellings of a name mean the same person? NICS and FastBound order and punctuate
- * names differently ("DOE, JOHN Q" / "John Quincy Doe"), so compare the words: every word of
- * the shorter name must be in the longer one, initials aside, with at least two in common.
- * Loose on purpose: a match by name is only ever a suggestion the user confirms.
+ * Could these two spellings of a name be the same person? Only ever used to decide whether to
+ * ask the user, never to write without asking.
+ *
+ * NICS lists a subject as "LAST, FIRST MIDDLE"; the 4473 shows "First M Last Suffix". With a
+ * comma, the last name and the first name must both be in the other spelling (the middle name
+ * may be an initial there, and a suffix may be missing here). Without one, the words of the
+ * shorter spelling must all be in the longer. Initials never count.
  */
 export function sameSubject(a: unknown, b: unknown): boolean {
-  const words = (s: unknown): Set<string> =>
-    new Set(String(s || "").toUpperCase().split(/[^A-Z]+/).filter((w) => w.length > 1));
-  const [small, large] = [words(a), words(b)].sort((x, y) => x.size - y.size) as [Set<string>, Set<string>];
+  const words = (s: unknown): string[] =>
+    String(s || "").toUpperCase().split(/[^A-Z]+/).filter((w) => w.length > 1);
+  const listed = (s: unknown, other: unknown): boolean | null => {
+    const text = String(s || "");
+    const comma = text.indexOf(",");
+    if (comma < 0) return null;
+    const last = words(text.slice(0, comma));
+    const first = words(text.slice(comma + 1))[0];
+    const have = new Set(words(other));
+    return last.length > 0 && !!first && [...last, first].every((w) => have.has(w));
+  };
+  const byComma = listed(a, b) ?? listed(b, a);
+  if (byComma !== null) return byComma;
+  const [small, large] = [new Set(words(a)), new Set(words(b))].sort((x, y) => x.size - y.size) as [Set<string>, Set<string>];
   return small.size >= 2 && [...small].every((w) => large.has(w));
 }
 
