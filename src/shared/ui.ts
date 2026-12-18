@@ -60,6 +60,8 @@ function bannerHost(): ShadowRoot {
       .title { font-weight: 600; margin-bottom: 4px; }
       ul { margin: 6px 0 0; padding-left: 18px; }
       li { margin: 2px 0; }
+      details { margin-top: 8px; }
+      summary { cursor: pointer; font-weight: 600; }
       .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
       .action { font: inherit; font-weight: 600; color: #fff; background: rgba(255,255,255,.16);
                 border: 1px solid rgba(255,255,255,.55); border-radius: 4px; padding: 3px 10px;
@@ -153,6 +155,8 @@ export interface AskOptions {
   id: string;
   title: string;
   lines?: string[];
+  /** More to read, folded away under `summary` until the user opens it. */
+  more?: { summary: string; lines: string[] };
   /**
    * Parts answered one by one: a button takes its own item away, and the question goes once
    * no item is left. `actions` then answer everything that remains.
@@ -167,7 +171,7 @@ export interface AskOptions {
  * is in the background (window.confirm() is suppressed there). Several questions stack in the
  * same modal.
  */
-export function ask({ id, title, lines = [], items = [], actions }: AskOptions): void {
+export function ask({ id, title, lines = [], more, items = [], actions }: AskOptions): void {
   const shadow = shadowHost(MODAL_HOST_ID, `position:fixed;inset:0;z-index:${TOP_Z};`, (root) => {
     addStyle(
       root,
@@ -211,6 +215,14 @@ export function ask({ id, title, lines = [], items = [], actions }: AskOptions):
   box.setAttribute("data-ask", id);
   box.appendChild(div("title", title));
   for (const line of lines) box.appendChild(div("line", line));
+  if (more) {
+    const fold = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = more.summary;
+    fold.appendChild(summary);
+    for (const line of more.lines) fold.appendChild(div("line", line));
+    box.appendChild(fold);
+  }
 
   const close = (): void => {
     box.remove();

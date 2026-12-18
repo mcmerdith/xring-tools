@@ -569,7 +569,10 @@ settings are on a separate options page (below).
     - **"NICS Web" never sends the 4473's data.** The payload is validated and normalized as
       usual (so a format problem still shows its error), then dropped. A modal says how the
       read went (the warnings, which hold field names only) and offers the **test buyers**;
-      the one chosen becomes the Job.
+      the one chosen becomes the Job. Folded away in the same modal is **what would have been
+      sent**: every field of the normalized record (`Buyer.describe`), so the read can be
+      checked against the 4473. It is shown on the 4473's own page only, and is gone with the
+      modal: never sent to the SW, stored or logged.
     - **No 4473 needed.** The options page lists the test buyers while Dev Mode is on; "Fill
       into NICS" sends only the buyer's id (`TEST_START`). The SW accepts it from the
       extension's own pages, in Dev Mode only, reads the buyer from its payload and opens NICS

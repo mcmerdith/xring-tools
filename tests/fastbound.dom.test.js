@@ -538,6 +538,15 @@ test("Dev Mode: the 4473's data is read and discarded, and a made-up buyer is se
   const labels = [...q.querySelectorAll("button")].map((b) => b.textContent);
   assert.deepEqual(labels, [...TEST_BUYERS.map((t) => t.label), "Cancel"]);
 
+  // What a real check would have sent is there to read, folded away until opened.
+  const fold = q.querySelector("details");
+  assert.equal(fold.open, false);
+  assert.equal(fold.querySelector("summary").textContent, "What would have been sent to NICS");
+  const shown = [...fold.querySelectorAll(".line")].map((l) => l.textContent);
+  assert.ok(shown.includes("Last name: Tester") && shown.includes("First name: Test"));
+  assert.ok(shown.includes("Middle name: E (initial only)"), shown.join("\n"));
+  assert.ok(shown.some((l) => /^Residence street: \S/.test(l)), "the address read from the page too");
+
   click(q, "Non-citizen, A-number");
   await tick();
   assert.equal(sent.length, 1);

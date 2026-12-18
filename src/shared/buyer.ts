@@ -297,6 +297,53 @@ function normalizeResidence(r: Partial<Residence> = {}, payloadState: string): R
   };
 }
 
+/**
+ * The whole record as "Label: value" lines, for showing on the 4473 page it was read from
+ * (Dev Mode). This is buyer data: show it, never log or store it.
+ */
+export function describe(buyer: BuyerRecord): string[] {
+  const text = (v: string | null | undefined): string => v || "(blank)";
+  const list = (v: number[]): string => (v.length ? v.join(", ") : "(none)");
+  const mnu = (m: BuyerRecord["arn"]): string =>
+    m ? `${text(m.number)}, NICS type ${text(m.type)}${m.sanitized ? ", special characters removed" : ""}` : "(none)";
+  const middle: Record<MiddleName["mode"], string> = {
+    full: buyer.middle.value,
+    io: `${buyer.middle.value} (initial only)`,
+    nmn: "NMN (no middle name)",
+    missing: "(blank)",
+  };
+  const yesNo = buyer.hispanic === null ? "(not answered)" : buyer.hispanic ? "Yes" : "No";
+  const r = buyer.residence;
+  return [
+    `Last name: ${text(buyer.lastName)}`,
+    `First name: ${text(buyer.firstName)}`,
+    `Middle name: ${middle[buyer.middle.mode]}`,
+    `Suffix: ${text(buyer.suffix)}`,
+    `Date of birth: ${text(formatDobForNics(buyer.dob))}`,
+    `Place of birth: ${text(buyer.placeOfBirth)}`,
+    `State of residence: ${text(buyer.stateOfResidence)}`,
+    `Height: ${text(buyer.height)}`,
+    `Weight: ${text(buyer.weight)}`,
+    `Sex: ${text(buyer.sex)}`,
+    `SSN: ${text(buyer.ssn)}`,
+    `UPIN: ${text(buyer.upin)}`,
+    `Hispanic or Latino: ${yesNo}`,
+    `Race (positions in the NICS list): ${list(buyer.races)}`,
+    `Citizenship: ${text(buyer.citizenship)}`,
+    `Country of citizenship: ${text(buyer.citizenshipCountry)}`,
+    `Visa exception: ${text(buyer.visaException)}`,
+    `Alien or admission number: ${mnu(buyer.arn)}`,
+    `ID: ${mnu(buyer.id)}`,
+    `Purpose (positions in the NICS list): ${list(buyer.purposes)}`,
+    `Residence street: ${text(r.street)}`,
+    `Residence city: ${text(r.city)}`,
+    `Within city limits: ${text(r.cityLimits)}`,
+    `Residence state: ${text(r.state)}`,
+    `Residence ZIP: ${text(r.zip)}`,
+    `Residence county: ${text(r.county)}`,
+  ];
+}
+
 /** Display name for UI and sanity checks, e.g. "Test E Tester IV". */
 export function displayName(buyer: Pick<BuyerRecord, "firstName" | "lastName" | "middle" | "suffix">): string {
   const parts = [buyer.firstName];

@@ -157,7 +157,7 @@ async function onWindowMessage(event: MessageEvent): Promise<void> {
   const { buyer, warnings } = normalized;
   if ((await Settings.load()).devMode) {
     // Dev Mode never sends the 4473's own data anywhere: reading it was the test.
-    offerTestBuyers(warnings);
+    offerTestBuyers(buyer, warnings);
     return;
   }
   const name = Buyer.displayName(buyer);
@@ -168,10 +168,11 @@ async function onWindowMessage(event: MessageEvent): Promise<void> {
 const TEST_BUYER_ID = "dev-test-buyer";
 
 /**
- * Dev Mode: the 4473's data has been read (and is dropped here). Say how reading it went, and
- * start the check with one of the made-up buyers instead.
+ * Dev Mode: the 4473's data has been read, and goes no further than this question. Say how
+ * reading it went, show what a real check would have sent, and start the check with one of
+ * the made-up buyers instead.
  */
-function offerTestBuyers(parsed: Warning[]): void {
+function offerTestBuyers(read: BuyerRecord, parsed: Warning[]): void {
   UI.ask({
     id: TEST_BUYER_ID,
     title: "Dev Mode: this 4473's data was read and discarded.",
@@ -180,6 +181,7 @@ function offerTestBuyers(parsed: Warning[]): void {
       ...parsed.map((w) => `• ${w.text}`),
       "Choose a test buyer to fill into NICS instead. Never submit a test buyer.",
     ],
+    more: { summary: "What would have been sent to NICS", lines: Buyer.describe(read) },
     actions: [
       ...TEST_BUYERS.map((t) => ({
         label: t.label,
