@@ -6,7 +6,11 @@ A Chrome extension for NICS E-Check background checks started from a FastBound A
 2. X-Ring Tools opens NICS and fills each step of the E-Check from the 4473. You review each
    step, and you click Finish.
 3. When NICS returns a transaction number and a status, they are written back to question 27
-   of that 4473 (27.a date, 27.b NTN, 27.c response). You review and click Save.
+   of that 4473 (27.a date and 27.b NTN as soon as there is an NTN, 27.c response once you
+   retrieve it). You review and click Save.
+4. A response retrieved later on NICS's Check NTN Status page goes to the buyer's 4473 too
+   (27.c, or 27.d after a Delayed). If the 4473 isn't open, the result is held in memory and
+   written when you next open that 4473.
 
 Several checks can be in progress at once; the toolbar popup lists them. Buyer information is
 kept in the browser's memory only, for the duration of a check.

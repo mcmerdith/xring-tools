@@ -32,9 +32,9 @@ function job(over = {}) {
 
 /**
  * Open `popup/popup.html` or `options/options.html` from the build.
- * @param {{jobs?: object[], settings?: object, currentTabId?: number, confirm?: boolean}} opts
+ * @param {{jobs?: object[], results?: object[], settings?: object, currentTabId?: number, confirm?: boolean}} opts
  */
-async function open(t, page, { jobs = [], settings, currentTabId = 999, confirm = true } = {}) {
+async function open(t, page, { jobs = [], results = [], settings, currentTabId = 999, confirm = true } = {}) {
   const dir = path.join(BUILD, page);
   const dom = new JSDOM(fs.readFileSync(path.join(dir, `${page}.html`), "utf8"), {
     url: `chrome-extension://test-ext/${page}/${page}.html`,
@@ -49,6 +49,7 @@ async function open(t, page, { jobs = [], settings, currentTabId = 999, confirm 
     window,
     doc: window.document,
     jobs, // what the fake service worker holds
+    results, // results waiting for their 4473
     sent: [],
     stored: settings ? { settings: plain(settings) } : {}, // chrome.storage.local
     focused: [], // tabs.update / windows.update calls
@@ -67,7 +68,8 @@ async function open(t, page, { jobs = [], settings, currentTabId = 999, confirm 
       getManifest: () => ({ version: "0.1.0" }),
       sendMessage: async (m) => {
         env.sent.push(plain(m));
-        if (m.type === "xrt/job/list") return { ok: true, jobs: plain(env.jobs) };
+        if (m.type === "xrt/job/list") return { ok: true, jobs: plain(env.jobs), results: plain(env.results) };
+        if (m.type === "xrt/result/clear") env.results = env.results.filter((r) => r.id !== m.resultId);
         if (m.type === "xrt/job/clear") env.jobs = env.jobs.filter((j) => j.id !== m.jobId);
         return { ok: true };
       },
@@ -331,4 +333,42 @@ test("options page holds Dev Mode, and asks before turning it on", async (t) => 
   assert.equal(yes.confirms.length, 1);
   assert.equal(yes.stored.settings.devMode, false);
   assert.equal(yes.doc.getElementById("devmode").hidden, true);
+});
+
+test("popup lists results waiting for their 4473, with Open and Discard", async (t) => {
+  const p = await open(t, "popup", {
+    jobs: [job({ id: "a", buyerName: "Alice Able" })],
+    results: [
+      { id: "r1", name: "Test E Tester IV", ntn: "ABC123XYZ", response: "Proceed", createdAt: Date.now(), hasForm: true },
+      { id: "r2", name: "DOE, JANE", ntn: "ZZZ999ZZZ", response: "Denied", createdAt: Date.now(), hasForm: false },
+    ],
+  });
+  assert.equal(p.doc.getElementById("idle").hidden, true);
+  const [, known, unknown] = p.cards();
+  assert.equal(p.cards().length, 3);
+  assert.match(text(known), /Test E Tester IV.*Result waiting/);
+  assert.equal(text(rowValue(known, "NICS")), "Proceed");
+  assert.equal(text(rowValue(known, "NTN")), "ABC123XYZ");
+  assert.match(text(rowValue(known, "4473")), /Not open/);
+  assert.match(text(rowValue(unknown, "4473")), /Open the buyer's 4473/);
+  assert.equal(button(unknown, "Open the 4473"), undefined, "its 4473 is not known");
+
+  button(known, "Open the 4473").click();
+  await tick();
+  assert.deepEqual(p.sent.at(-1), { type: "xrt/result/open", resultId: "r1" });
+  assert.equal(p.closed, true);
+
+  button(unknown, "Discard").click();
+  await tick();
+  assert.ok(p.sent.some((m) => m.type === "xrt/result/clear" && m.resultId === "r2"));
+  assert.equal(p.cards().length, 2);
+});
+
+test("popup with only a held result is not idle", async (t) => {
+  const p = await open(t, "popup", {
+    results: [{ id: "r1", name: "Test E Tester IV", ntn: "ABC123XYZ", response: "Proceed", createdAt: Date.now(), hasForm: true }],
+  });
+  assert.equal(p.doc.getElementById("idle").hidden, true);
+  assert.equal(p.doc.getElementById("jobs").hidden, false);
+  assert.equal(p.cards().length, 1);
 });

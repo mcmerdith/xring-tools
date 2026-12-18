@@ -6,6 +6,8 @@
  *   Continue after a step fills cleanly; always stops at Verify and never clicks Finish.
  * - On the result page, watches NTN + status and reports them to the service worker,
  *   which decides what to write back to the 4473.
+ * - On the Check NTN Status page, reports rows that show a final response, so it can be
+ *   written to its 4473 (or held until that 4473 is opened).
  * - When Retrieve Status opens the residence-address modal (a check that is about to be
  *   Delayed), fills it when it can identify the fields.
  */
@@ -25,6 +27,7 @@ import type {
   Mnu,
   NicsJobView,
   NicsResultReply,
+  NicsStatusRowReply,
   Q27Outcome,
   Reply,
   Residence,
@@ -66,6 +69,8 @@ const state = {
   /** The kind of page the SW was last asked about a job for; asked once per form / result page. */
   asked: null as "form" | "result" | null,
   lastResultKey: "",
+  /** Check NTN Status rows already reported from this page ("NTN|response"). */
+  statusSeen: new Set<string>(),
   delayedModalHandled: false,
   settings: { ...Settings.DEFAULTS } as Settings.Settings,
 };
@@ -74,12 +79,16 @@ const state = {
 // Page detection
 // ---------------------------------------------------------------------------
 
-type Page = { kind: "step"; step: Step } | { kind: "result" } | { kind: "other" };
+type Page = { kind: "step"; step: Step } | { kind: "result" } | { kind: "status" } | { kind: "other" };
+
+/** The per-row button of the Check NTN Status list. */
+const STATUS_ROW_BUTTON = "[data-node-id='ECheckRetrieveInfoButton']";
 
 function detectPage(): Page {
   const ref = F.$<HTMLInputElement>("input[name='TaskSectionReference']");
   const step = ref ? STEP_BY_REF[ref.value] : undefined;
   if (step) return { kind: "step", step };
+  if (F.$(STATUS_ROW_BUTTON)) return { kind: "status" };
   if (F.$("input[name='Purpose'][value='Confirm']") && F.$("[data-node-id='ECheckAnotherRequestAddInfo']")) {
     return { kind: "result" };
   }
@@ -591,17 +600,20 @@ interface NicsResult {
   firstName: string;
 }
 
+const STATUS_EL = "[data-node-id='ShowDerivedNTNStatus'] [class*='ntn-status-']";
+
+/** The status NICS shows in `root`: its text, or failing that the class it is styled with. */
+function readStatus(root: ParentNode): string {
+  // textContent, not innerText: CSS uppercases the status.
+  const statusEl = root.querySelector(STATUS_EL);
+  if (!statusEl) return "";
+  const cls = [...statusEl.classList].find((c) => c.startsWith("ntn-status-"));
+  return text(statusEl) || (cls ? cls.slice("ntn-status-".length) : "");
+}
+
 function readResult(): NicsResult {
   const ntn = resultField("NTN") || text(F.$(`${RESULT_ROOT} .flex-paragraph strong`));
-
-  // textContent, not innerText: CSS uppercases the status.
-  const statusEl = F.$("[data-node-id='ShowDerivedNTNStatus'] [class*='ntn-status-']");
-  let status = "";
-  if (statusEl) {
-    const cls = [...statusEl.classList].find((c) => c.startsWith("ntn-status-"));
-    status = text(statusEl) || (cls ? cls.slice("ntn-status-".length) : "");
-  }
-  return { ntn, status, lastName: resultField("Last Name"), firstName: resultField("First Name") };
+  return { ntn, status: readStatus(document), lastName: resultField("Last Name"), firstName: resultField("First Name") };
 }
 
 async function handleResult(job: TabJob): Promise<void> {
@@ -618,9 +630,11 @@ async function handleResult(job: TabJob): Promise<void> {
   // (name for the title, residence for the Delayed modal) and let the rest (SSN, DOB, IDs) go.
   job.record = null;
 
+  const submitted = (): void =>
+    UI.banner({ level: "info", title: "Search submitted. Click Retrieve Status when ready; the 4473 updates automatically.", lines: ntnNote });
   if (decision.action === "wait") {
     reportProgress(job.id, "result", "wait");
-    UI.banner({ level: "info", title: "Search submitted. Click Retrieve Status when ready; the 4473 updates automatically.", lines: ntnNote });
+    submitted();
     return;
   }
   if (decision.action === "ignore") return;
@@ -651,6 +665,30 @@ async function handleResult(job: TabJob): Promise<void> {
     return;
   }
 
+  if (reply.held) {
+    // The 4473 is closed (or signed out). The values wait and are written when it loads.
+    const final = decision.action === "final";
+    UI.banner({
+      level: "warning",
+      title: final
+        ? `NICS says ${decision.response}. The 4473 is not open, so the result is being held for it.`
+        : "The 4473 is not open, so Q27.a and Q27.b are waiting for it.",
+      lines: [
+        reply.reopened
+          ? "It was reopened in a new tab and is updated as soon as it loads. Sign in to FastBound there if it asks."
+          : "It is updated as soon as that 4473 is opened again.",
+        ...(final ? ["The X-Ring Tools popup lists results that are waiting."] : []),
+        ...ntnNote,
+      ],
+    });
+    if (reply.done) state.job = null;
+    return;
+  }
+  if (!reply.wrote) {
+    submitted(); // no NTN on the page yet
+    return;
+  }
+
   // What the 4473 did with each field.
   const outcomes = reply.results || {};
   const fields = (outcome: Q27Outcome): string[] =>
@@ -660,7 +698,6 @@ async function handleResult(job: TabJob): Promise<void> {
     // The 4473 already held a different value: the user chooses on the 4473 tab.
     ...fields("pending").map((q) => `${q} already had a different value. Go to the 4473 tab to choose which to keep.`),
     ...ntnNote,
-    ...(reply.reopened ? ["The 4473 tab had been closed, so it was reopened in a new tab."] : []),
   ];
   const attention = fields("missing").length + fields("pending").length > 0;
   // A way to the tab the values were written in (it is usually in the background).
@@ -673,7 +710,7 @@ async function handleResult(job: TabJob): Promise<void> {
   if (decision.action === "writeAB") {
     UI.banner({
       level: attention ? "warning" : "info",
-      title: "Q27.a and Q27.b sent to the 4473. Waiting for a final status (Retrieve Status).",
+      title: "Q27.a and Q27.b sent to the 4473. Click Retrieve Status for the result; Q27.c follows.",
       lines: notes,
       actions,
     });
@@ -694,6 +731,108 @@ async function handleResult(job: TabJob): Promise<void> {
     // so the residence isn't needed any more either.) A new search in this tab is another job.
     state.job = null;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Check NTN Status page
+// ---------------------------------------------------------------------------
+//
+// A list of the checks whose result has not been retrieved yet, one row each, with a button
+// per row that retrieves it (the user clicks it; this script never does). The check may have
+// been started in another browser or long ago, so there may be no job for it here: the row
+// itself is what is reported, and the 4473 it belongs to is worked out from there.
+
+interface StatusRow {
+  ntn: string;
+  name: string;
+  created: string;
+  status: string;
+}
+
+function readStatusRows(): StatusRow[] {
+  const rows: StatusRow[] = [];
+  for (const ntnCell of F.$$("td[data-attribute-name='NTN']")) {
+    const row = ntnCell.closest("tr");
+    if (!row) continue;
+    const cell = (name: string): string => text(row.querySelector(`td[data-attribute-name='${name}']`));
+    rows.push({ ntn: text(ntnCell), name: cell("Subject name"), created: cell("Create date"), status: readStatus(row) });
+  }
+  return rows;
+}
+
+/** Report each row that shows a final response, once, and say what became of it. */
+async function onStatus(): Promise<void> {
+  const lines: string[] = [];
+  let attention = false;
+  let failed = false;
+  let formTabId: number | undefined;
+
+  for (const row of readStatusRows()) {
+    const decision = NicsStatus.decide(row.status);
+    // Delayed is an initial response, recorded from the check's own result page.
+    if (decision.action !== "final" || decision.response === XRT.Q27cResponse.DELAYED || !row.ntn) continue;
+    const key = `${row.ntn}|${decision.response}`;
+    if (state.statusSeen.has(key)) continue;
+    state.statusSeen.add(key);
+
+    let reply: NicsStatusRowReply;
+    try {
+      reply = await send<NicsStatusRowReply>({ type: Msg.NICS_STATUS_ROW, ...row });
+    } catch {
+      reply = { ok: false, error: "Extension not responding." };
+    }
+    const who = `${row.name || row.ntn}: ${decision.response}`;
+    if (!reply || !reply.ok) {
+      failed = true;
+      lines.push(`${who} could not be passed on. ${reply?.error || ""}`.trim());
+      continue;
+    }
+    if (reply.formTabId !== undefined) formTabId = reply.formTabId;
+    if (reply.state === "sent") {
+      const outcomes = Object.values(reply.results || {});
+      if (outcomes.includes("pending")) {
+        attention = true;
+        lines.push(`${who} sent to the 4473, which already had different values. Choose on the 4473 tab.`);
+      } else if (outcomes.includes("missing")) {
+        attention = true;
+        lines.push(`${who}: part of question 27 could not be filled. Finish it on the 4473.`);
+      } else if (outcomes.includes("written")) {
+        lines.push(`${who} written to the 4473. Review and click Save there.`);
+      } // otherwise the 4473 already had it: nothing to say
+    } else if (reply.state === "asking") {
+      attention = true;
+      lines.push(`${who}. The 4473 tab is asking where it goes.`);
+    } else if (reply.state === "held") {
+      attention = true;
+      lines.push(
+        reply.reopened
+          ? `${who} is held. Its 4473 was reopened in a new tab and is updated when it loads.`
+          : `${who} is held. Open the buyer's 4473 and it will be offered there.`
+      );
+    }
+  }
+  if (!lines.length) return;
+
+  const actions: { label: string; onClick: () => void }[] = [];
+  const tabId = formTabId;
+  if (tabId !== undefined) {
+    actions.push({ label: "Go to the 4473", onClick: () => void send({ type: Msg.TAB_FOCUS, tabId }).catch(() => {}) });
+  }
+  if (failed) {
+    actions.push({
+      label: "Try again",
+      onClick: () => {
+        state.statusSeen.clear();
+        schedule();
+      },
+    });
+  }
+  UI.banner({
+    level: failed ? "error" : attention ? "warning" : "success",
+    title: "Check NTN Status",
+    lines,
+    actions,
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -875,6 +1014,7 @@ async function evaluate(): Promise<void> {
   state.busy = true;
   try {
     if (page.kind === "step") await onStep(page.step);
+    else if (page.kind === "status") await onStatus();
     else await onResult();
   } finally {
     state.busy = false;
@@ -909,6 +1049,6 @@ async function init(): Promise<void> {
 
 // Exposed as the bundle's global (`XRT`) for tests; no buyer data is reachable through these.
 export * as NicsFill from "./nics-fill.ts";
-export const Nics = { detectPage, readResult };
+export const Nics = { detectPage, readResult, readStatusRows };
 
 void init();

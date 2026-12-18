@@ -1,13 +1,14 @@
 /**
  * Popup: the active background checks + feature-flag settings.
  *
- * The popup only ever receives buyers' names and each job's progress, never a buyer record.
+ * The popup only ever receives buyers' names, each job's progress and the results waiting
+ * for a 4473, never a buyer record.
  */
 import { Msg, STEP_TITLE, type Step } from "../shared/xrt.ts";
 import * as Settings from "../shared/settings.ts";
 import * as FlagList from "../shared/flag-list.ts";
 import { send } from "../shared/messaging.ts";
-import type { JobListReply, PopupJobView } from "../shared/types.ts";
+import type { JobListReply, PopupJobView, PopupResultView, Reply } from "../shared/types.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -21,6 +22,8 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text?
 const STEPS = Object.keys(STEP_TITLE) as Step[]; // in order
 
 let jobs: PopupJobView[] = [];
+/** Final responses waiting for their 4473 to be opened. */
+let results: PopupResultView[] = [];
 /** The tab the popup was opened over. */
 let currentTabId: number | undefined;
 /** The job whose Cancel button is waiting for its confirming click. */
@@ -132,19 +135,58 @@ function jobCard(job: PopupJobView): HTMLElement {
   return card;
 }
 
+/** A result that could not be written yet: its 4473 was closed, signed out, or is not known. */
+function resultCard(result: PopupResultView): HTMLElement {
+  const card = el("div", "job held");
+  const head = el("div", "head");
+  head.append(el("span", "name", result.name || "(no name)"), el("span", "tag waiting", "Result waiting"));
+  card.append(head);
+  card.append(row("NICS", el("span", "value state-ok", result.response)));
+  if (result.ntn) card.append(row("NTN", el("span", "value mono", result.ntn)));
+  card.append(
+    row(
+      "4473",
+      el("span", "value state-warn", result.hasForm ? "Not open. It is updated when opened." : "Open the buyer's 4473 to record it.")
+    )
+  );
+
+  const buttons = el("div", "buttons");
+  if (result.hasForm) {
+    const open = el("button", "", "Open the 4473");
+    open.type = "button";
+    open.addEventListener("click", async () => {
+      const reply = await send<Reply>({ type: Msg.RESULT_OPEN, resultId: result.id }).catch(() => null);
+      if (reply?.ok) window.close();
+    });
+    buttons.append(open);
+  }
+  const discard = el("button", "danger", "Discard");
+  discard.type = "button";
+  discard.addEventListener("click", async () => {
+    await send({ type: Msg.RESULT_CLEAR, resultId: result.id }).catch(() => {});
+    await refresh();
+  });
+  buttons.append(discard);
+  card.append(buttons);
+  return card;
+}
+
 function render(): void {
-  $("idle").hidden = jobs.length > 0;
+  const any = jobs.length + results.length > 0;
+  $("idle").hidden = any;
   const list = $("jobs");
-  list.hidden = !jobs.length;
-  list.replaceChildren(...jobs.map(jobCard));
+  list.hidden = !any;
+  list.replaceChildren(...jobs.map(jobCard), ...results.map(resultCard));
 }
 
 async function refresh(): Promise<void> {
   try {
     const reply = await send<JobListReply>({ type: Msg.JOB_LIST });
     jobs = reply && reply.ok ? reply.jobs : [];
+    results = reply && reply.ok ? reply.results || [] : [];
   } catch {
     jobs = [];
+    results = [];
   }
   render();
 }

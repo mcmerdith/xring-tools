@@ -126,6 +126,49 @@ export interface Job {
   progress?: Progress;
 }
 
+/**
+ * A final NICS response on its way to a 4473. Kept (in session storage) until the 4473 has
+ * taken it: straight away if the form is open, otherwise when the right form is next opened.
+ * Holds the name, NTN and response only, never the buyer's record.
+ */
+export interface HeldResult {
+  id: string;
+  createdAt: number;
+  /** The buyer's name, as the 4473 or NICS gave it. */
+  name: string;
+  ntn: string;
+  /** A Q27 response value: Proceed, Denied, Cancelled or Delayed. */
+  response: string;
+  /** Q27.a, MM/DD/YYYY, when known. */
+  date?: string;
+  /** The day the response was retrieved, YYYY-MM-DD (the Q27.d date). */
+  received: string;
+  /**
+   * "check": seen on the check's own result page, so it is the initial response (Q27.c).
+   * "status": seen on Check NTN Status, where the 4473 decides between Q27.c and Q27.d.
+   */
+  source: "check" | "status";
+  /** The 4473 it belongs to, when the check was started from one in this browser. */
+  formUrl?: string;
+  /** The tab that 4473 was last seen in. */
+  formTabId?: number;
+  /** A tab the extension opened to bring that 4473 back; not opened twice. */
+  reopenedTabId?: number;
+  /** A 4473 tab that is asking the user about this result right now. */
+  askingTabId?: number;
+}
+
+/** A held result as the popup sees it. */
+export interface PopupResultView {
+  id: string;
+  name: string;
+  ntn: string;
+  response: string;
+  createdAt: number;
+  /** Its 4473 is known and can be opened. */
+  hasForm: boolean;
+}
+
 /** The job as the NICS tab working on it sees it. */
 export interface NicsJobView {
   id: string;
@@ -167,6 +210,7 @@ export interface Q27Results {
   q27a?: Q27Outcome;
   q27b?: Q27Outcome;
   q27c?: Q27Outcome;
+  q27d?: Q27Outcome;
 }
 
 // --- Messages -------------------------------------------------------------------------------
@@ -216,13 +260,57 @@ export interface NicsResultMsg {
   lastName?: string;
   firstName?: string;
 }
-/** Service worker → 4473 tab. */
+/**
+ * Service worker → 4473 tab. With `formUrl`, only that 4473 takes it. Without, a 4473 takes
+ * it if its Q27.b holds this NTN, or (after asking the user) if its buyer has this `name`.
+ */
 export interface Q27WriteMsg {
   type: "xrt/q27/write";
-  formUrl: string;
+  formUrl?: string;
+  name?: string;
   date?: string;
   ntn?: string;
   response?: string;
+  /** The held result this is, if any: the 4473 reports back with it (see ResultSettledMsg). */
+  resultId?: string;
+  /**
+   * Where `response` goes. "initial" (default): Q27.c. "ask": it came from Check NTN Status,
+   * so the 4473 works out, or asks, whether it is the initial response or one after a delay.
+   */
+  place?: "initial" | "ask";
+  /** Q27.d date (YYYY-MM-DD), for a response after a delay. */
+  received?: string;
+}
+/** 4473 tab → SW: this 4473 just loaded; send whatever is waiting for it. */
+export interface FormReadyMsg {
+  type: "xrt/form/ready";
+  formUrl: string;
+}
+/** 4473 tab → SW: the user answered the question about a held result. */
+export interface ResultSettledMsg {
+  type: "xrt/result/settled";
+  resultId: string;
+  /** False: the user turned it down for this form (it stays held). */
+  accepted: boolean;
+}
+/** NICS tab → SW: a row with a final status on the Check NTN Status page. */
+export interface NicsStatusRowMsg {
+  type: "xrt/nics/status-row";
+  ntn: string;
+  status: string;
+  name: string;
+  /** The row's create date, as shown. */
+  created: string;
+}
+/** Popup → SW: drop a held result. */
+export interface ResultClearMsg {
+  type: "xrt/result/clear";
+  resultId: string;
+}
+/** Popup → SW: show (or reopen) the 4473 a held result belongs to. */
+export interface ResultOpenMsg {
+  type: "xrt/result/open";
+  resultId: string;
 }
 /** NICS tab → SW: bring the 4473 tab a result was written to into view. */
 export interface TabFocusMsg {
@@ -239,6 +327,11 @@ export type Message =
   | NicsProgressMsg
   | NicsResultMsg
   | Q27WriteMsg
+  | FormReadyMsg
+  | ResultSettledMsg
+  | NicsStatusRowMsg
+  | ResultClearMsg
+  | ResultOpenMsg
   | TabFocusMsg;
 
 /** Every reply is one of these: failure carries a user-facing reason. */
@@ -250,14 +343,15 @@ export interface Failure {
   /**
    * Why a job could not be started. "in-progress": this 4473 has a check that isn't submitted
    * yet (ask the user, then send `restart`). "submitted": it has one that is. "limit": too many
-   * active checks. "wrong-form": (from a 4473 tab) this tab shows a different 4473.
+   * active checks. "wrong-form": (from a 4473 tab) this tab shows a different 4473. "no-match":
+   * (from a 4473 tab) the result offered is not for this 4473's buyer.
    */
-  code?: "in-progress" | "submitted" | "limit" | "wrong-form";
+  code?: "in-progress" | "submitted" | "limit" | "wrong-form" | "no-match";
 }
 export type Reply<T extends object = object> = ({ ok: true } & T) | Failure;
 
 export type JobStartReply = Reply<{ jobId: string }>;
-export type JobListReply = Reply<{ jobs: PopupJobView[] }>;
+export type JobListReply = Reply<{ jobs: PopupJobView[]; results: PopupResultView[] }>;
 /** `choices`: several jobs are waiting and the user has to pick one (then `job` is null). */
 export type JobClaimReply = Reply<{ job: NicsJobView | null; choices?: JobChoice[] }>;
 export type NicsResultReply = Reply<{
@@ -265,8 +359,22 @@ export type NicsResultReply = Reply<{
   wrote: boolean;
   done?: boolean;
   results?: Q27Results;
-  /** The 4473 tab that was written to, and whether it had to be reopened first. */
+  /** The 4473 tab that was written to. */
+  formTabId?: number;
+  /** The 4473 was not open: the values wait until it is. `reopened`: a tab was opened for it. */
+  held?: boolean;
+  reopened?: boolean;
+}>;
+/** `asking`: nothing is written yet; the 4473 is asking the user first. */
+export type Q27WriteReply = Reply<{ results: Q27Results; asking?: boolean }>;
+/**
+ * What became of a Check NTN Status row. "none": not a response to record. "sent": a 4473
+ * took it. "asking": a 4473 is asking the user about it. "held": no 4473 for it is open.
+ */
+export type NicsStatusRowReply = Reply<{
+  state: "none" | "sent" | "asking" | "held";
+  response?: string;
+  results?: Q27Results;
   formTabId?: number;
   reopened?: boolean;
 }>;
-export type Q27WriteReply = Reply<{ results: Q27Results }>;

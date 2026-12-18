@@ -20,6 +20,16 @@ export const Msg = {
   NICS_RESULT: "xrt/nics/result",
   /** SW → fastbound.ts: write Q27 values into the 4473. */
   Q27_WRITE: "xrt/q27/write",
+  /** fastbound.ts → SW: a 4473 loaded; send what is waiting for it. */
+  FORM_READY: "xrt/form/ready",
+  /** fastbound.ts → SW: the user answered the question about a held result. */
+  RESULT_SETTLED: "xrt/result/settled",
+  /** nics.ts → SW: a final status on the Check NTN Status page. */
+  NICS_STATUS_ROW: "xrt/nics/status-row",
+  /** popup → SW: drop a held result. */
+  RESULT_CLEAR: "xrt/result/clear",
+  /** popup → SW: show the 4473 a held result belongs to. */
+  RESULT_OPEN: "xrt/result/open",
   /** nics.ts → SW: switch to the 4473 tab a result was written to. */
   TAB_FOCUS: "xrt/tab/focus",
 } as const;
@@ -42,6 +52,10 @@ export const NICS_START_URL = "https://www.cjis.gov/nics/PRServletSSO";
 /** chrome.storage.session keys. Session storage is RAM only; never use local/sync. */
 export const StorageKey = {
   JOBS: "jobs",
+  /** Final responses waiting for their 4473 (see `HeldResult`). */
+  RESULTS: "results",
+  /** "NTN|response" of results a 4473 has taken, so a re-read of the same row is not held again. */
+  DELIVERED: "delivered",
 } as const;
 
 /**
@@ -53,6 +67,9 @@ export const JOB_TTL_MINUTES = 60;
 
 /** Most background checks that can be active at once. */
 export const MAX_JOBS = 5;
+
+/** Most results held for their 4473 at once; the oldest is dropped past this. */
+export const MAX_RESULTS = 20;
 
 /** NICS E-Check steps, in order, with the titles shown to the user. */
 export const STEP_TITLE = {

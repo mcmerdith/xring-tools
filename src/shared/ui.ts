@@ -142,11 +142,22 @@ export interface AskAction {
   onClick?: () => void;
 }
 
+/** One part of a question, with its own buttons (see `AskOptions.items`). */
+export interface AskItem {
+  lines: string[];
+  actions: AskAction[];
+}
+
 export interface AskOptions {
   /** Asking again with the same id replaces the earlier question. */
   id: string;
   title: string;
   lines?: string[];
+  /**
+   * Parts answered one by one: a button takes its own item away, and the question goes once
+   * no item is left. `actions` then answer everything that remains.
+   */
+  items?: AskItem[];
   actions: AskAction[];
 }
 
@@ -156,7 +167,7 @@ export interface AskOptions {
  * is in the background (window.confirm() is suppressed there). Several questions stack in the
  * same modal.
  */
-export function ask({ id, title, lines = [], actions }: AskOptions): void {
+export function ask({ id, title, lines = [], items = [], actions }: AskOptions): void {
   const shadow = shadowHost(MODAL_HOST_ID, `position:fixed;inset:0;z-index:${TOP_Z};`, (root) => {
     addStyle(
       root,
@@ -173,6 +184,9 @@ export function ask({ id, title, lines = [], actions }: AskOptions): void {
       .title { font-size: 16px; font-weight: 600; margin-bottom: 6px; }
       .line { margin: 2px 0; overflow-wrap: anywhere; }
       .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+      .item { background: #f9fafb; border: 1px solid #e5e7eb; border-radius: 6px;
+              padding: 10px 12px; margin-top: 10px; }
+      .item .actions { margin-top: 8px; }
       button { font: inherit; border-radius: 6px; padding: 7px 14px; cursor: pointer;
                border: 1px solid #9ca3af; background: #fff; color: #111; }
       button.primary { background: #b45309; border-color: #b45309; color: #fff; font-weight: 600; }
@@ -198,23 +212,42 @@ export function ask({ id, title, lines = [], actions }: AskOptions): void {
   box.appendChild(div("title", title));
   for (const line of lines) box.appendChild(div("line", line));
 
-  const row = div("actions");
-  for (const action of actions) {
-    const button = document.createElement("button");
-    button.type = "button";
-    if (action.primary) button.className = "primary";
-    button.textContent = action.label;
-    button.addEventListener("click", () => {
-      box.remove();
-      // Last question answered: take the modal away.
-      if (!questions().length) document.getElementById(MODAL_HOST_ID)?.remove();
-      action.onClick?.();
-    });
-    row.appendChild(button);
+  const close = (): void => {
+    box.remove();
+    // Last question answered: take the modal away.
+    if (!questions().length) document.getElementById(MODAL_HOST_ID)?.remove();
+  };
+  /** A row of buttons; `done` runs before the button's own handler. */
+  const buttons = (list: AskAction[], done: () => void): HTMLDivElement => {
+    const row = div("actions");
+    for (const action of list) {
+      const button = document.createElement("button");
+      button.type = "button";
+      if (action.primary) button.className = "primary";
+      button.textContent = action.label;
+      button.addEventListener("click", () => {
+        done();
+        action.onClick?.();
+      });
+      row.appendChild(button);
+    }
+    return row;
+  };
+
+  for (const item of items) {
+    const part = div("item");
+    for (const line of item.lines) part.appendChild(div("line", line));
+    part.appendChild(
+      buttons(item.actions, () => {
+        part.remove();
+        if (!box.querySelector(".item")) close();
+      })
+    );
+    box.appendChild(part);
   }
-  box.appendChild(row);
+  if (actions.length) box.appendChild(buttons(actions, close));
   dialog.appendChild(box);
-  row.querySelector("button")?.focus();
+  box.querySelector("button")?.focus();
 }
 
 /** Take back a question that no longer applies (see `ask`). */

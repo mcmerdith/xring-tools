@@ -10,8 +10,8 @@ test("normalize handles text and CSS class forms", () => {
 });
 
 test("decide follows the write-back timing table", () => {
-  assert.deepEqual(S.decide("New"), { action: "wait" });
   assert.deepEqual(S.decide(""), { action: "wait" });
+  assert.deepEqual(S.decide("New"), { action: "writeAB" });
   assert.deepEqual(S.decide("Researching"), { action: "writeAB" });
   assert.deepEqual(S.decide("Submitted to State"), { action: "writeAB" });
   assert.deepEqual(S.decide("Proceed"), { action: "final", response: "Proceed" });
@@ -28,4 +28,25 @@ test("ntnLooksValid is a soft 9-char alphanumeric check", () => {
   assert.equal(S.ntnLooksValid("ABC123XYZ"), true);
   assert.equal(S.ntnLooksValid("ABC-123"), false);
   assert.equal(S.ntnLooksValid(""), false);
+});
+
+test("sameSubject compares the words of two spellings of a name", () => {
+  assert.equal(S.sameSubject("DOE, JOHN Q", "John Quincy Doe"), true);
+  assert.equal(S.sameSubject("Test E Tester IV", "TESTER, TEST"), true);
+  assert.equal(S.sameSubject("JOHN DOE", "John Doe"), true);
+  assert.equal(S.sameSubject("JOHN DOE", "Jane Doe"), false);
+  assert.equal(S.sameSubject("DOE", "John Doe"), false, "one word is not enough");
+  assert.equal(S.sameSubject("", ""), false);
+  assert.equal(S.sameSubject("J D", "J D"), false, "initials alone are not enough");
+});
+
+test("nicsDate reads the day NICS shows and never guesses", () => {
+  assert.equal(S.nicsDate("Dec 17, 2026 6:46:44 PM"), "12/17/2026");
+  assert.equal(S.nicsDate(" Jan  5,\n 2027 "), "01/05/2027");
+  assert.equal(S.nicsDate("1/16/2027 6:46 PM"), "01/16/2027");
+  assert.equal(S.nicsDate("12/23/2026"), "12/23/2026");
+  assert.equal(S.nicsDate("Foo 17, 2026"), "");
+  assert.equal(S.nicsDate("13/40/2026"), "");
+  assert.equal(S.nicsDate(""), "");
+  assert.equal(S.nicsDate(undefined), "");
 });

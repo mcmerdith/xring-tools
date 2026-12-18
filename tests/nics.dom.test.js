@@ -46,7 +46,7 @@ function load(file, { job = null, settings = {}, setup } = {}) {
   const sw = {
     job,
     choices: null,
-    reply: { ok: true, done: true, results: { q27a: "written", q27b: "written", q27c: "written" } },
+    reply: { ok: true, wrote: true, done: true, results: { q27a: "written", q27b: "written", q27c: "written" } },
   };
   window.chrome = {
     runtime: {
@@ -591,12 +591,11 @@ function bannerButton(window, label) {
 
 test("after a write-back the NICS page offers a button to the 4473 tab", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
   const { window, sent, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
-  sw.reply = { ...sw.reply, formTabId: 345, reopened: true };
+  sw.reply = { ...sw.reply, formTabId: 345 };
   const end = Date.now() + 3000;
   while (!bannerButton(window, "Go to the 4473") && Date.now() < end) await new Promise((r) => setTimeout(r, 25));
 
   assert.match(bannerText(window), /Q27 sent to the 4473 \(Proceed\)/);
-  assert.match(bannerText(window), /had been closed, so it was reopened in a new tab/);
   bannerButton(window, "Go to the 4473").click();
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(sent.filter((m) => m.type === "xrt/tab/focus"), [{ type: "xrt/tab/focus", tabId: 345 }]);
@@ -619,9 +618,92 @@ test("a failed write-back can be tried again from the NICS page", { skip: !have(
   assert.match(bannerText(window), /Q27 sent to the 4473 \(Proceed\)/);
 });
 
-test("Result page with status New does not report", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
-  const { window, sent } = load(cap(" (Status Page)"), { job: makeJob() });
+test("Result page with status New reports the NTN, so Q27.a and Q27.b are written before a status is retrieved", { skip: !have(cap(" (Status Page)"), PAYLOAD) }, async () => {
+  const { window, sent, sw } = load(cap(" (Status Page)"), { job: makeJob() });
+  sw.reply = { ok: true, wrote: true, done: false, results: { q27a: "written", q27b: "written" }, formTabId: 345 };
   await new Promise((r) => setTimeout(r, 800));
-  assert.ok(!sent.some((m) => m.type === "xrt/nics/result"));
-  assert.match(bannerText(window), /Retrieve Status/);
+  const reports = sent.filter((m) => m.type === "xrt/nics/result");
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0].status, "New");
+  assert.ok(reports[0].ntn);
+  assert.match(bannerText(window), /Q27\.a and Q27\.b sent to the 4473\. Click Retrieve Status/);
+});
+
+test("a result for a 4473 that is not open is reported as held, not as an error", { skip: !have(cap(" (Status Page - Retrieved)"), PAYLOAD) }, async () => {
+  const { window, sw } = load(cap(" (Status Page - Retrieved)"), { job: makeJob() });
+  sw.reply = { ok: true, decision: "final", wrote: false, done: true, held: true, reopened: true };
+  await new Promise((r) => setTimeout(r, 800));
+  assert.match(bannerText(window), /NICS says Proceed\. The 4473 is not open, so the result is being held/);
+  assert.match(bannerText(window), /reopened in a new tab/);
+  assert.equal(bannerButton(window, "Try again"), undefined);
+});
+
+// ---------------------------------------------------------------------------
+// Check NTN Status page
+
+const STATUS_LIST = path.join(REF, "E-Check Status Retrieval.html");
+
+/** Make the list's first row show `status`, the way NICS does after Status retrieval is clicked. */
+function setRowStatus(window, status) {
+  const el = window.document.querySelector("td[data-attribute-name='Status'] [class*='ntn-status-']");
+  for (const c of [...el.classList]) if (c.startsWith("ntn-status-")) el.classList.remove(c);
+  el.classList.add(`ntn-status-${status.toLowerCase()}`);
+  el.textContent = status;
+}
+
+test("Check NTN Status: rows are read, and only a final response is reported", { skip: !have(STATUS_LIST) }, async () => {
+  const { window, sent, sw } = load(STATUS_LIST);
+  assert.deepEqual(plain(window.XRT.Nics.detectPage()), { kind: "status" });
+  const rows = plain(window.XRT.Nics.readStatusRows());
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].ntn);
+  assert.match(rows[0].created, /^[A-Z][a-z]{2} \d{1,2}, \d{4} /);
+  assert.equal(rows[0].status, "Researching");
+
+  const reports = () => sent.filter((m) => m.type === "xrt/nics/status-row");
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(reports().length, 0, "Researching is not a response");
+  assert.ok(!sent.some((m) => m.type === "xrt/job/claim"), "this page is not a search: no job is asked for");
+  assert.equal(bannerText(window), "");
+
+  // The user clicks Status retrieval and NICS shows the response in the row.
+  sw.reply = { ok: true, state: "held", response: "Proceed", reopened: false };
+  setRowStatus(window, "Proceed");
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(reports().length, 1);
+  assert.deepEqual(
+    { ntn: reports()[0].ntn, status: reports()[0].status, created: reports()[0].created },
+    { ntn: rows[0].ntn, status: "Proceed", created: rows[0].created }
+  );
+  assert.match(bannerText(window), /Proceed is held\. Open the buyer's 4473 and it will be offered there/);
+
+  // The page re-rendering does not report the same row again.
+  window.document.body.appendChild(window.document.createElement("div"));
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(reports().length, 1);
+});
+
+test("Check NTN Status: what became of the result is shown, with a way to the 4473", { skip: !have(STATUS_LIST) }, async () => {
+  const cases = [
+    [{ ok: true, state: "sent", response: "Denied", results: { q27d: "written" }, formTabId: 345 }, /Denied written to the 4473\. Review and click Save there/],
+    [{ ok: true, state: "sent", response: "Denied", results: { q27b: "pending" }, formTabId: 345 }, /already had different values\. Choose on the 4473 tab/],
+    [{ ok: true, state: "asking", response: "Denied", formTabId: 345 }, /The 4473 tab is asking where it goes/],
+  ];
+  for (const [reply, expected] of cases) {
+    const { window, sent, sw } = load(STATUS_LIST);
+    sw.reply = reply;
+    setRowStatus(window, "Denied");
+    await new Promise((r) => setTimeout(r, 600));
+    assert.match(bannerText(window), expected);
+    bannerButton(window, "Go to the 4473").click();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(sent.filter((m) => m.type === "xrt/tab/focus"), [{ type: "xrt/tab/focus", tabId: 345 }]);
+  }
+
+  // Already on the 4473: nothing to say.
+  const { window, sw } = load(STATUS_LIST);
+  sw.reply = { ok: true, state: "sent", response: "Denied", results: { q27a: "unchanged", q27d: "unchanged" }, formTabId: 345 };
+  setRowStatus(window, "Denied");
+  await new Promise((r) => setTimeout(r, 600));
+  assert.equal(bannerText(window), "");
 });

@@ -9,10 +9,14 @@ Status: implemented; this describes the code as it is. Sources: `reference/` cap
 2. When a NICS step loads, auto-fill it correctly. This fixes FastBound's event emulation,
    order-of-operations, conditional fields, MNU rows and country codes.
 3. On the NICS result page, copy the results back to the 4473:
-   **Q27.a** = the date of the first write-back (`MM/DD/YYYY`), **Q27.b** = NTN,
-   **Q27.c** = response.
-4. **Buyer data never persists.** It lives in memory only and is cleared when the Job ends.
-5. Several checks can run side by side, each tied to its own 4473 and NICS tab.
+   **Q27.a** = the date of the first write-back (`MM/DD/YYYY`), **Q27.b** = NTN (both as soon
+   as NICS shows an NTN), **Q27.c** = response (once the user retrieves one).
+4. On the NICS "Check NTN Status" page, take a final response from a row and put it on the
+   buyer's 4473: Q27.c, or Q27.d when it follows a Delayed.
+5. A result whose 4473 isn't open is **held** and written when that 4473 is next opened.
+6. **Buyer data never persists.** It lives in memory only; the buyer record is cleared when the
+   Job ends, a held result when it is written or discarded, everything when the browser closes.
+7. Several checks can run side by side, each tied to its own 4473 and NICS tab.
 
 Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 
@@ -45,9 +49,9 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 | File | Covers | How |
 |---|---|---|
 | `buyer`, `nics-status`, `settings`, `country-codes` | payload → buyer record, status → Q27 decision, flags, FBI codes | import the `.ts` modules directly |
-| `service-worker` | Jobs: who may ask for what, binding, restart/reject, cap, expiry, write-back, finding the 4473 | built bundle in a `vm` context with a fake `chrome` |
-| `nics.dom` | page detection, filling each step, auto-continue, chooser, result reporting, banner buttons | built bundle in jsdom against the captured NICS pages |
-| `fastbound.dom` | handshake, payload hand-off, restart prompt, Q27 write-back and Replace/Keep | built bundle in jsdom against the captured 4473 |
+| `service-worker` | Jobs: who may ask for what, binding, restart/reject, cap, expiry, write-back, finding the 4473; held results and their delivery | built bundle in a `vm` context with a fake `chrome` |
+| `nics.dom` | page detection, filling each step, auto-continue, chooser, result reporting, Check NTN Status rows, banner buttons | built bundle in jsdom against the captured NICS pages |
+| `fastbound.dom` | handshake, payload hand-off, restart prompt, Q27 write-back, the merged Replace/Keep question, Q27.c or Q27.d placement, matching a held result to the form | built bundle in jsdom against the captured 4473 |
 | `nics-sametab` | `window.open` wrapper | built bundle in jsdom |
 | `popup.dom` | popup job list, buttons, cancel, settings; options page | built pages in jsdom |
 | `ui.dom` | banner, modal questions, Dev Mode strip, title pinning | imports `ui.ts` against a jsdom document |
@@ -71,13 +75,17 @@ service worker
    └─ open NICS tab (https://www.cjis.gov/nics/PRServletSSO)
 NICS tab  (www.cjis.gov/nics/...!ECheckPortal_TabThread_<n>)
   content/nics.ts
-   ├─ detect page: step 1/2/3/Verify, or Result page
+   ├─ detect page: step 1/2/3/Verify, Result page, or Check NTN Status list
    ├─ search form shows: ask the SW for this tab's Job (JOB_CLAIM; binds a waiting Job)
    ├─ step: confirm with the SW that the Job is still this tab's, then fill in stacked
    │        bursts, wait for Pega idle, verify, show a banner (user clicks Continue / Finish)
-   └─ result: read NTN + status → SW (with the Job id); fill the Delayed address modal
-service worker → 4473 tab (found again, or reopened, if it moved or closed):
-   fill Q27.a/b/c, highlight. User clicks Save. Job removed on a final status.
+   ├─ result: read NTN + status → SW (with the Job id); fill the Delayed address modal
+   └─ Check NTN Status: each row with a final response → SW (NTN, name, status, create date)
+service worker
+   ├─ NTN known, no response yet → write Q27.a/b to the 4473 (reopened once if it is closed)
+   └─ final response → the Job becomes a held result; deliver it to the 4473 now, or when a
+      matching 4473 page loads (FORM_READY)
+4473 tab: fill Q27.a/b/c (or d), highlight. User clicks Save.
 ```
 
 ## Jobs
@@ -113,13 +121,37 @@ Several checks can be active at once (e.g. one is Researching while the next is 
 - **Expiry:** 60 minutes from the start (NICS can take a full 30 minutes to return a status),
   starting over when the search is submitted. One alarm, set for the earliest expiry; expired
   Jobs are also dropped whenever the Jobs are read.
-- A Job ends on: write-back done, cancel in the popup, or expiry. Closing the 4473 tab does
-  not end it, before or after submission: the 4473 is found or reopened when there is a result
-  to write back (see "Finding the 4473").
+- A Job ends on: a final response (it becomes a held result, see below), cancel in the popup,
+  or expiry. Closing the 4473 tab does not end it, before or after submission: the 4473 is
+  found or reopened when there is something to write back (see "Finding the 4473").
+
+## Held results
+
+A final response is never lost because its 4473 wasn't there to take it.
+
+- A **held result** (`HeldResult`, `StorageKey.RESULTS`) is the least that Q27 needs: the name
+  as NICS or the 4473 shows it, NTN, response, the date for Q27.a, the day it was retrieved
+  (for Q27.d), and the 4473's URL when it is known. No buyer record.
+- Created in two places: the result page reporting a final status (the Job is removed and its
+  form URL carried over), and a Check NTN Status row with a final response (see that section).
+- **Delivery** (`deliver` in the SW): send it to the tab showing its 4473. If the 4473 takes
+  it, the result is done and removed. If the 4473 is asking the user something first, it stays
+  until the answer comes back (`RESULT_SETTLED`; only the asking tab's answer counts). If no
+  tab can take it, it stays held.
+- **Every 4473 page reports when it loads** (`FORM_READY` with its own URL). The SW then
+  writes that form's Job values (Q27.a/b) and offers it each held result that is addressed to
+  it or to no form at all; the 4473 decides whether an unaddressed one is its own (see
+  "4473 page").
+- Kept until written, discarded in the popup, or the browser closes. No expiry: the user may
+  come back to the 4473 hours later. At most `MAX_RESULTS` (20); the oldest goes first.
+- A response already put on a 4473 is remembered for the session (NTN + response, nothing
+  else) so the same row seen again on Check NTN Status isn't offered twice.
+- The popup lists them ("Result waiting") with **Open the 4473** (when it is known) and
+  **Discard**; the badge counts them with the Jobs.
 
 ## Data handling (memory only)
 
-- Jobs in `chrome.storage.session`, access level `TRUSTED_CONTEXTS` (set explicitly). Content
+- Jobs and held results in `chrome.storage.session`, access level `TRUSTED_CONTEXTS` (set explicitly). Content
   scripts receive data by messaging the SW.
 - Never use `storage.local`/`sync`, `localStorage`, IndexedDB, or log PII to the console.
 - Only the NICS tab that takes a Job receives its buyer record. The chooser gets names only.
@@ -200,25 +232,46 @@ FastBound sends `NMN` as the middle-name text.
 | 27.a | `#Q27A_Transmitted` (datetimepicker, `MM/DD/YYYY`) | value → `input`, `change`, `blur` (bubbling) |
 | 27.b | `#Q27B_NicsStateTransactionNumber` (textarea) | value → `input`, `change` |
 | 27.c | `input[name=Q27C_NicsResponse][value=Proceed\|Delayed\|Denied\|Cancelled]` | `.click()` |
+| 27.d | `input[name=Q27D_NicsDelayedResponse][value=Proceed\|Denied\|Cancelled]`, disabled until 27.c is Delayed | wait for it to be enabled, then `.click()` |
+| 27.d date | `#Q27D_ProceedDate` / `#Q27D_DeniedDate` / `#Q27D_CancelledDate` (`type=date`, `YYYY-MM-DD`) | the day the response was retrieved; only if empty |
 
-- Don't overwrite a non-empty Q27 value. Report it as `pending` and show a modal on the 4473
-  (`UI.ask`: dimmed page, centered dialog) with both values and Replace / Keep buttons. It
-  can't be dismissed without answering; several questions stack in the one dialog. No
-  `window.confirm()`: the 4473 tab is in the background when results arrive, and Chrome
-  suppresses dialogs there.
-  "Keep" is remembered for that page, so the same NICS value arriving again reports `kept`
-  instead of asking twice.
+- **Anything that doesn't match gets a Replace prompt.** A non-empty Q27 value is never
+  overwritten: it is reported as `pending` and a modal on the 4473 (`UI.ask`: dimmed page,
+  centered dialog) shows both values with Replace / Keep buttons. It can't be dismissed
+  without answering. No `window.confirm()`: the 4473 tab is in the background when results
+  arrive, and Chrome suppresses dialogs there.
+  - **Conflicts are merged into one question.** A conflict that arrives while another is still
+    unanswered (Q27.a/b at NTN time, then Q27.c when the response is retrieved) joins the same
+    dialog as another line; with several there are also Replace all / Keep all.
+  - "Keep" is remembered for that page, so the same NICS value arriving again reports `kept`
+    instead of asking twice.
+- **Where the response goes** (`placeQ27`). From the result page it is the initial response:
+  Q27.c. From Check NTN Status (`place: "ask"`) nothing is assumed:
+  - Q27.a, b and c all filled and c is Delayed → Q27.d, with the retrieval date;
+  - all filled and c already is this response → nothing to place;
+  - anything blank → ask "Is this the initial response, or a response received after a status
+    of Delayed?": **Initial response (27.c)** fills a/b/c; **Response after a delay (27.d)**
+    fills a/b, sets c to Delayed and puts the response and date in d; **Cancel** leaves the
+    result held;
+  - c holds a different final response → the same question with a warning that this should not
+    happen; the choice is required and replaces Q27.c.
+- **Whose result is it** (`writeQ27`). A write addressed to this form's URL is taken. One with
+  no URL (a Check NTN Status row with no Job behind it) is taken if Q27.b holds its NTN;
+  otherwise, if the name matches the buyer on the page (`sameSubject`: same words in any
+  order, initials ignored), the 4473 asks "Is this result for this 4473?" first; otherwise it
+  answers `code: "no-match"` and the result stays held.
 - **Every write carries everything known so far** (date, NTN, and the response once final),
   not only what is new: the 4473 page may have been reloaded or reopened since the last write,
   losing values that were never saved. Fields already holding the value report `unchanged`.
   The date is fixed at the first write (`job.date`).
-- **Finding the 4473** (`writeTo4473` in the SW): try the tab it was last seen in; then any
-  other tab showing that form URL (`tabs.query`); if there is none (closed, or navigated
-  away: the content script answers `code: "wrong-form"` or not at all), reopen the form URL in
-  a background tab and wait up to ~15 s for it to load. The reopened tab is remembered and
-  never opened twice; if it isn't ready (FastBound sign-in), the NICS banner says so and has a
-  **Try again** button. The form URL was validated as a FastBound 4473 Edit URL, and as the
-  sender's own, when the Job started.
+- **Finding the 4473**: try the tab it was last seen in; then any other tab showing that form
+  URL (`tabs.query`). If there is none (closed, or navigated away: the content script answers
+  `code: "wrong-form"` or not at all), reopen the form URL once in a background tab and stop
+  there: nothing waits for it. When the page loads it sends `FORM_READY` and gets what is
+  waiting, whether that takes a second or a FastBound sign-in first. Meanwhile the NICS banner
+  says the result is being held. A result with no form URL is offered to every open 4473. The
+  form URL was validated as a FastBound 4473 Edit URL, and as the sender's own, when the Job
+  started.
 - After a write the NICS banner has a **Go to the 4473** button (`TAB_FOCUS` → the SW
   switches to that tab, only if it shows a 4473).
 - No autosave. The user clicks **Save**, which also runs the duplicate-NTN check.
@@ -386,17 +439,19 @@ Use the same middle-name order as step 1. The final button is labelled **Finish*
 
 | Observed status | Action |
 |---|---|
-| New | wait (the user hasn't retrieved a status yet) |
-| Researching | write **Q27.a** (date) + **Q27.b** (NTN); keep observing |
+| New | write **Q27.a** (date) + **Q27.b** (NTN) as soon as the NTN shows; keep observing |
+| Researching | same as New |
 | Proceed / Denied / Canceled | write Q27.a + b + **Q27.c**; end Job |
 | Delayed | write Q27.a + b + **Q27.c = Delayed**; end Job (the modal below was already submitted) |
 | Submitted to State | same as Researching (shouldn't occur; Delaware isn't a POC state) |
-| Open | do nothing. Only appears after 3 days on the separate "Check NTN Status" page; Delaware Brady rules apply |
+| Open | do nothing. Only appears after 3 days on the "Check NTN Status" page; Delaware Brady rules apply |
 | Expired | warn; no write |
 
-Every write repeats all the values known so far (see "4473 page"), so a/b are sent again with
-c. The Job ends only when Q27.c was dealt with: written, already there, or left to the user's
-Replace/Keep choice. If the field is missing, the Job stays and the banner says so.
+Writing a/b before any status is retrieved means the 4473 almost always carries the NTN by the
+time a response exists, so a later result (here or on Check NTN Status) can be matched to it
+with certainty. Every write repeats all the values known so far (see "4473 page"), so a/b are
+sent again with c. On a final status the Job ends and the response becomes a held result,
+delivered at once if the 4473 is open (see "Held results").
 
 **Delayed modal:** the status never jumps straight to Delayed. The result page shows New (or
 Researching); when the user clicks Retrieve Status on a check that is going to be delayed, NICS
@@ -407,6 +462,25 @@ rule applies: never click its submit. Markup not yet captured.
 
 The NICS tab keeps only the buyer's name and residence once the result page shows, and drops
 those too on a final status.
+
+### Check NTN Status page
+
+Lists every check whose response hasn't been retrieved, including ones started on another
+machine or long after their Job expired. Capture: `reference/E-Check Status Retrieval.html`.
+
+- **Detected** by a row button `[data-node-id=ECheckRetrieveInfoButton]`, before the result
+  page (the list contains the result page's markers too).
+- **Rows:** cells `td[data-attribute-name='NTN' | 'Subject name' | 'Create date' | 'Status']`
+  (also `'Brady Transfer Date'`, `'Expiration Date'`, unused); status as on the result page.
+- **The user clicks Status retrieval**; we only observe. Researching and Delayed can't be
+  retrieved here (Researching is the 30-minute pending window; Delayed is only ever an initial
+  response), so a row is reported (`NICS_STATUS_ROW`) only when it shows Proceed, Denied or
+  Canceled, and once per NTN + status.
+- **The SW** makes it a held result: Q27.a from the row's create date (or the Job's date),
+  received = today. If a Job has that NTN, its 4473 is used and the Job ends; otherwise the
+  result has no form and is offered to open 4473s, which match it by Q27.b or by name.
+- One banner lists what happened to each row (written, asking on the 4473, held), with **Go to
+  the 4473**.
 
 ## Tabs
 
@@ -437,13 +511,14 @@ those too on a final status.
 The toolbar popup (`src/popup/`) is the status panel and holds the everyday settings; test-only
 settings are on a separate options page (below).
 
+- **Held results:** one card each, after the Jobs (see "Held results").
 - **Status:** one card per active Job (`JOB_LIST`): buyer name, NICS progress (step n/4 and
   filling / filled / needs attention, then the result status), NTN, which Q27 fields have been
   written, and the Job's expiry. Buttons to focus its NICS or 4473 tab, and "Cancel check"
   (two clicks) → `JOB_CLEAR {jobId}`.
   - The Job whose NICS tab or 4473 is the current tab is highlighted ("This tab").
   - A Job with no NICS tab yet is tagged "Waiting" ("Waiting for a NICS tab").
-  - The toolbar badge shows the number of active Jobs.
+  - The toolbar badge shows the number of active Jobs plus held results.
 - Progress comes from `nics.ts` via `NICS_PROGRESS` `{step, state, problems}` (no buyer data);
   the SW keeps it on the job. The popup listens to `storage.session` changes for live updates.
 - **Feature flags** (`src/shared/settings.ts`): stored in `chrome.storage.local`. They aren't
@@ -483,13 +558,18 @@ settings are on a separate options page (below).
    copy/paste) and tested against made-up markup. Capture the page on the first real Delayed
    result and refine it.
 2. **Not yet confirmed on a live check:** several Jobs at once (chooser, restart and
-   "already submitted" prompts, popup list), the Replace/Keep modal with a real result, and
-   reopening a closed 4473 for the write-back (in particular how long FastBound takes to load,
-   and whether a sign-in page gets in the way).
+   "already submitted" prompts, popup list), the Replace/Keep modal with a real result,
+   reopening a closed 4473 and delivering a held result when it loads, and everything on Check
+   NTN Status (built from one capture whose only row was Researching: a retrieved row has
+   never been seen).
 3. Whether a new search can start in a NICS tab without a page load. Either way is handled (a
    Job is asked for whenever a new search form shows), but it has not been watched live.
-4. "Check NTN Status" page: out of scope for 1.0. That page can show a check started on another
-   machine or after its Job expired, so there may be no Job to tie it to. FastBound's API has
-   no NTN and returns no 4473 ID, so it can't supply the link. The planned approach is to ask
-   the open 4473 tabs for their Q27.b and write Q27.c to the one whose NTN matches. It needs a
-   capture of the page with a retrieved status before it can be built.
+4. Check NTN Status, subject name: the capture's name cell was redacted, so its format is
+   unknown. Matching ignores word order and initials to allow for "LAST, FIRST M"; confirm
+   against a real row. (FastBound's API has no NTN and returns no 4473 ID, so it can't supply
+   the link between a row and a 4473.)
+5. Q27.c "may be transferred on" date (`#Q27C_NicsResponseDelayedDateMayBeTransferred`) is not
+   filled on a Delayed response. The Check NTN Status row has a Brady Transfer Date; whether to
+   use it is undecided.
+6. Whether a row stays on Check NTN Status after its response is retrieved, or disappears at
+   once. Rows are read whenever the list changes, so a brief appearance should be enough.
