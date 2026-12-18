@@ -198,7 +198,7 @@ const PROGRESS = [
   [{ step: "addinfo", state: "filled" }, "3/4 Additional Info: filled"],
   [{ step: "verify", state: "filled" }, "4/4 Verify: ready, review and click Finish"],
   [{ step: "subject", state: "error" }, "1/4 Subject Data: fill failed, complete it manually"],
-  [{ step: "result", state: "wait" }, "Submitted (New). Click Retrieve Status in NICS."],
+  [{ step: "result", state: "wait" }, "Submitted. Click Retrieve Status in NICS."],
   [{ step: "result", state: "final" }, "Result: Proceed", { status: "Proceed" }],
 ];
 test("popup describes each stage of a check", async (t) => {
@@ -358,7 +358,11 @@ test("popup lists results waiting for their 4473, with Open and Discard", async 
   assert.deepEqual(p.sent.at(-1), { type: "xrt/result/open", resultId: "r1" });
   assert.equal(p.closed, true);
 
+  // Two clicks, like cancelling a check.
   button(unknown, "Discard").click();
+  await tick();
+  assert.ok(!p.sent.some((m) => m.type === "xrt/result/clear"));
+  button(p.cards()[2], "Click to confirm").click();
   await tick();
   assert.ok(p.sent.some((m) => m.type === "xrt/result/clear" && m.resultId === "r2"));
   assert.equal(p.cards().length, 2);

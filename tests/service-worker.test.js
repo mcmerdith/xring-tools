@@ -535,7 +535,7 @@ test("Open, Expired and no status write nothing", async () => {
   assert.ok(env.job(jobId));
 });
 
-test("a final result whose Q27.c could not be filled ends the job but is not called done", async () => {
+test("a final result whose Q27.c could not be filled ends the job, is not called done, and stays held", async () => {
   const env = boot();
   const { jobId } = await env.begin();
   env.q27Reply = () => ({ ok: true, results: { q27a: "written", q27b: "written", q27c: "missing" } });
@@ -544,6 +544,12 @@ test("a final result whose Q27.c could not be filled ends the job but is not cal
   assert.equal(res.done, false);
   assert.equal(res.results.q27c, "missing");
   assert.equal(env.store.jobs, undefined);
+  assert.equal(env.results().length, 1, "the response is not on the 4473 yet");
+
+  // The 4473 is loaded again and can take it now.
+  env.q27Reply = () => ({ ok: true, results: { q27a: "unchanged", q27b: "unchanged", q27c: "written" } });
+  await env.formReady(0, 100);
+  assert.equal(env.store.results, undefined);
 });
 
 test("the 4473 failing to write Q27.a/b is an error and leaves the job as it was", async () => {
@@ -750,6 +756,11 @@ test("a 4473 that has to ask the user keeps the result held until they answer", 
   assert.equal((await env.fromNics({ type: "xrt/result/settled", resultId: id, accepted: true })).ok, false);
   assert.equal(env.results().length, 1);
 
+  // Another 4473 loading while the first is still asking is not asked the same thing.
+  await env.formReady(4, 151);
+  assert.equal(env.q27.length, 1);
+  assert.equal(env.results()[0].askingTabId, 150);
+
   // "Not this 4473": it stays held.
   await settled(false);
   assert.equal(env.results().length, 1);
@@ -777,8 +788,7 @@ test("a Check NTN Status result for a check started here goes to that check's 44
     { tabId: w.tabId, formUrl: w.formUrl, ntn: w.ntn, response: w.response, place: w.place },
     { tabId: 100, formUrl: form().url, ntn: "ABC123XYZ", response: "Proceed", place: "ask" }
   );
-  assert.equal(w.date, "12/17/2026", "Q27.a is the row's create date");
-  assert.notEqual(date, undefined);
+  assert.equal(w.date, date, "Q27.a stays the date already sent for this check");
   assert.equal(env.store.jobs, undefined);
   assert.equal(env.store.results, undefined);
 });

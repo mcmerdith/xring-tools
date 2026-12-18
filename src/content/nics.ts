@@ -81,14 +81,17 @@ const state = {
 
 type Page = { kind: "step"; step: Step } | { kind: "result" } | { kind: "status" } | { kind: "other" };
 
-/** The per-row button of the Check NTN Status list. */
-const STATUS_ROW_BUTTON = "[data-node-id='ECheckRetrieveInfoButton']";
+/**
+ * The Check NTN Status list: its per-row button, or (should NICS take the button away from a
+ * row once its status is retrieved) the row's own cells, which no other page has.
+ */
+const STATUS_LIST = "[data-node-id='ECheckRetrieveInfoButton'], tr:has(> td[data-attribute-name='NTN']):has(> td[data-attribute-name='Status'])";
 
 function detectPage(): Page {
   const ref = F.$<HTMLInputElement>("input[name='TaskSectionReference']");
   const step = ref ? STEP_BY_REF[ref.value] : undefined;
   if (step) return { kind: "step", step };
-  if (F.$(STATUS_ROW_BUTTON)) return { kind: "status" };
+  if (F.$(STATUS_LIST)) return { kind: "status" };
   if (F.$("input[name='Purpose'][value='Confirm']") && F.$("[data-node-id='ECheckAnotherRequestAddInfo']")) {
     return { kind: "result" };
   }

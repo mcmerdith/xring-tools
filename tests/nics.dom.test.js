@@ -677,6 +677,10 @@ test("Check NTN Status: rows are read, and only a final response is reported", {
   );
   assert.match(bannerText(window), /Proceed is held\. Open the buyer's 4473 and it will be offered there/);
 
+  // The list is still recognised if NICS takes the row's button away once it is retrieved.
+  window.document.querySelector("[data-node-id='ECheckRetrieveInfoButton']").remove();
+  assert.deepEqual(plain(window.XRT.Nics.detectPage()), { kind: "status" });
+
   // The page re-rendering does not report the same row again.
   window.document.body.appendChild(window.document.createElement("div"));
   await new Promise((r) => setTimeout(r, 600));

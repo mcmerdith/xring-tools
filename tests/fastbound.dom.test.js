@@ -476,7 +476,7 @@ test("a result with no known 4473 is taken by NTN, offered by name, and refused 
     const res = await callListener(unaddressed());
     assert.deepEqual(plain(res), { ok: true, results: {}, asking: true });
     const [q] = modalQuestions(window);
-    assert.match(q.textContent, /A NICS result is waiting: Proceed for TESTER, TEST E \(NTN ABC123XYZ\)/);
+    assert.match(q.textContent, /A NICS result is waiting for its 4473\./);
     assert.match(q.textContent, /On NICS: name TESTER, TEST E; NTN ABC123XYZ; submitted 12\/16\/2026; response Proceed\./);
     assert.match(q.textContent, /On this 4473: name Test E Tester IV; Q27\.a empty; Q27\.b empty\./);
     assert.match(q.textContent, /Q27\.b on this 4473 is empty.*Is this result for this 4473\?/);
@@ -507,6 +507,15 @@ test("a result with no known 4473 is taken by NTN, offered by name, and refused 
     assert.match(modalQuestions(window)[0].textContent, /Q27\.b on this 4473 has a different NTN \("OLD111OLD"\)/);
     click(modalQuestions(window)[0], "Yes, use it here");
     await tick();
-    assert.match(modalQuestions(window)[0].textContent, /Q27\.b contains "OLD111OLD"\. NICS value: "ABC123XYZ"/);
+    // Q27 is about another check, so its Delayed says nothing about this one: ask.
+    const place = modalQuestions(window)[0];
+    assert.match(place.textContent, /Q27\.b holds a different NTN \("OLD111OLD"\)/);
+    assert.doesNotMatch(place.textContent, /should not happen/);
+    assert.equal(window.document.getElementById("Q27D_Proceed").checked, false);
+    click(place, "Initial response (27.c)");
+    await tick();
+    const conflicts = modalQuestions(window)[0].textContent;
+    assert.match(conflicts, /Q27\.b contains "OLD111OLD"\. NICS value: "ABC123XYZ"/);
+    assert.match(conflicts, /Q27\.c contains "Delayed"\. NICS value: "Proceed"/);
   }
 });

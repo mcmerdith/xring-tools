@@ -8,7 +8,7 @@ import { Msg, STEP_TITLE, type Step } from "../shared/xrt.ts";
 import * as Settings from "../shared/settings.ts";
 import * as FlagList from "../shared/flag-list.ts";
 import { send } from "../shared/messaging.ts";
-import type { JobListReply, PopupJobView, PopupResultView, Reply } from "../shared/types.ts";
+import type { JobListReply, Message, PopupJobView, PopupResultView, Reply } from "../shared/types.ts";
 
 const $ = (id: string): HTMLElement => document.getElementById(id)!;
 
@@ -26,8 +26,8 @@ let jobs: PopupJobView[] = [];
 let results: PopupResultView[] = [];
 /** The tab the popup was opened over. */
 let currentTabId: number | undefined;
-/** The job whose Cancel button is waiting for its confirming click. */
-let armedJobId: string | null = null;
+/** The button waiting for its confirming click: the id of its job or held result. */
+let armedId: string | null = null;
 let armedTimer: ReturnType<typeof setTimeout> | undefined;
 
 // ---------------------------------------------------------------------------
@@ -43,7 +43,7 @@ function describeProgress(job: PopupJobView): [text: string, cls: string] {
   if (isWaiting(job)) return ["Waiting for a NICS tab (sign in, then start the E-Check)", "state-warn"];
   if (!p) return ["Waiting for the search form", ""];
   if (p.step === "result") {
-    if (p.state === "wait") return ["Submitted (New). Click Retrieve Status in NICS.", "state-warn"];
+    if (p.state === "wait") return ["Submitted. Click Retrieve Status in NICS.", "state-warn"];
     if (p.state === "final") return [`Result: ${job.status || "final"}`, "state-ok"];
     return [`Status: ${job.status || "submitted"}. Waiting for a final status.`, ""];
   }
@@ -69,24 +69,27 @@ function row(label: string, value: HTMLElement): HTMLElement {
   return r;
 }
 
-function cancelButton(job: PopupJobView): HTMLButtonElement {
-  // Two clicks to cancel (no confirm() dialogs in the popup).
-  const armed = armedJobId === job.id;
-  const button = el("button", armed ? "danger armed" : "danger", armed ? "Click to confirm" : "Cancel check");
+/**
+ * A button for something that can't be undone (cancel a check, discard a result): two clicks,
+ * the second within a few seconds. (No confirm() dialogs in the popup.)
+ */
+function confirmButton(id: string, label: string, message: Message): HTMLButtonElement {
+  const armed = armedId === id;
+  const button = el("button", armed ? "danger armed" : "danger", armed ? "Click to confirm" : label);
   button.type = "button";
   button.addEventListener("click", async () => {
     clearTimeout(armedTimer);
-    if (armedJobId !== job.id) {
-      armedJobId = job.id;
+    if (armedId !== id) {
+      armedId = id;
       armedTimer = setTimeout(() => {
-        armedJobId = null;
+        armedId = null;
         render();
       }, 3000);
       render();
       return;
     }
-    armedJobId = null;
-    await send({ type: Msg.JOB_CLEAR, jobId: job.id }).catch(() => {});
+    armedId = null;
+    await send(message).catch(() => {});
     await refresh();
   });
   return button;
@@ -130,7 +133,7 @@ function jobCard(job: PopupJobView): HTMLElement {
   const form = el("button", "", "4473 tab");
   form.type = "button";
   form.addEventListener("click", () => void focusTab(job.sourceTabId));
-  buttons.append(nics, form, cancelButton(job));
+  buttons.append(nics, form, confirmButton(job.id, "Cancel check", { type: Msg.JOB_CLEAR, jobId: job.id }));
   card.append(buttons);
   return card;
 }
@@ -160,13 +163,8 @@ function resultCard(result: PopupResultView): HTMLElement {
     });
     buttons.append(open);
   }
-  const discard = el("button", "danger", "Discard");
-  discard.type = "button";
-  discard.addEventListener("click", async () => {
-    await send({ type: Msg.RESULT_CLEAR, resultId: result.id }).catch(() => {});
-    await refresh();
-  });
-  buttons.append(discard);
+  // NICS shows a retrieved response once, so a discarded result is not easily had again.
+  buttons.append(confirmButton(result.id, "Discard", { type: Msg.RESULT_CLEAR, resultId: result.id }));
   card.append(buttons);
   return card;
 }

@@ -436,6 +436,8 @@ const describe = (msg: Q27WriteMsg): string =>
  *  - All filled and Q27.c already says this response: nothing more to decide.
  *  - Anything else: the user says which it is. If Q27.c holds some other response (which
  *    should not happen), the question says so.
+ * What Q27 holds only counts when it is about this check: with another NTN in Q27.b (a re-run)
+ * the user is asked, and each value that differs then gets its Replace/Keep question.
  */
 async function placeQ27(msg: Q27WriteMsg): Promise<Q27WriteReply> {
   const response = msg.response;
@@ -446,14 +448,16 @@ async function placeQ27(msg: Q27WriteMsg): Promise<Q27WriteReply> {
   }
 
   const c = checkedValue(Q27C);
-  const filled = !!textField(Q27A)?.value.trim() && !!textField(Q27B)?.value.trim() && !!c;
-  if (filled && (c === DELAYED || c === response)) {
+  const ntnHere = textField(Q27B)?.value.trim() || "";
+  const otherCheck = !!msg.ntn && !!ntnHere && ntnHere.toUpperCase() !== msg.ntn.toUpperCase();
+  const filled = !!textField(Q27A)?.value.trim() && !!ntnHere && !!c;
+  if (filled && !otherCheck && (c === DELAYED || c === response)) {
     const results = await applyQ27(msg, c === DELAYED ? "delay" : "initial", false);
     report(results);
     return { ok: true, results };
   }
 
-  const odd = !!c && c !== DELAYED && c !== response;
+  const odd = !otherCheck && !!c && c !== DELAYED && c !== response;
   const go = (mode: "initial" | "delay") => (): void => {
     // The user has just said where it goes: with the warning shown, that covers Q27.c too.
     void applyQ27(msg, mode, odd).then((results) => {
@@ -466,6 +470,7 @@ async function placeQ27(msg: Q27WriteMsg): Promise<Q27WriteReply> {
     title: odd ? `Q27.c already says ${c}, but NICS now reports ${describe(msg)}.` : `NICS reports ${describe(msg)}.`,
     lines: [
       ...(odd ? ["This should not happen. Check the 4473 and NICS before choosing; your choice replaces Q27.c."] : []),
+      ...(otherCheck ? [`Q27.b holds a different NTN ("${ntnHere}"), so question 27 may be from an earlier check.`] : []),
       "Is this the initial response, or a response received after a status of Delayed?",
     ],
     actions: [
@@ -507,7 +512,7 @@ async function writeQ27(msg: Q27WriteMsg): Promise<Q27WriteReply> {
   const onForm = [`name ${buyerNameOnPage()}`, `Q27.a ${dateHere || "empty"}`, `Q27.b ${ntnHere || "empty"}`];
   UI.ask({
     id: `match-${msg.ntn || ""}`,
-    title: `A NICS result is waiting: ${describe(msg)}.`,
+    title: "A NICS result is waiting for its 4473.",
     lines: [
       `On NICS: ${onNics.join("; ")}.`,
       `On this 4473: ${onForm.join("; ")}.`,

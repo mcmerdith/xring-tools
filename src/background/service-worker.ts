@@ -378,7 +378,8 @@ async function claimJob(msg: JobClaimMsg, sender: Sender): Promise<JobClaimReply
   return { ok: true, job: view(pick) };
 }
 
-interface Held {
+/** A job together with the list it came from (to save back). */
+interface JobRef {
   jobs: Job[];
   job: Job;
 }
@@ -388,7 +389,7 @@ interface Held {
  * job it took, so after a cancel, expiry, restart or a move to another tab it may report for a
  * job that is no longer its own: those get `stale: true` and the tab drops its copy.
  */
-async function jobForNicsMessage(msg: { jobId?: unknown }, sender: Sender): Promise<Held | Failure> {
+async function jobForNicsMessage(msg: { jobId?: unknown }, sender: Sender): Promise<JobRef | Failure> {
   const tabId = sender.tab?.id;
   if (!fromNics(sender) || tabId === undefined) return NOT_ALLOWED;
   const jobs = await loadJobs();
@@ -400,18 +401,18 @@ async function jobForNicsMessage(msg: { jobId?: unknown }, sender: Sender): Prom
   return { jobs, job };
 }
 
-const isFailure = (x: Held | Failure): x is Failure => "ok" in x;
+const isFailure = (x: JobRef | Failure): x is Failure => "ok" in x;
 
 async function checkActive(msg: JobActiveMsg, sender: Sender): Promise<Reply> {
-  const held = await jobForNicsMessage(msg, sender);
-  return isFailure(held) ? held : { ok: true };
+  const ref = await jobForNicsMessage(msg, sender);
+  return isFailure(ref) ? ref : { ok: true };
 }
 
 /** NICS reported which step is showing and how its fill went. No buyer data. */
 async function onNicsProgress(msg: NicsProgressMsg, sender: Sender): Promise<Reply> {
-  const held = await jobForNicsMessage(msg, sender);
-  if (isFailure(held)) return held;
-  const { jobs, job } = held;
+  const ref = await jobForNicsMessage(msg, sender);
+  if (isFailure(ref)) return ref;
+  const { jobs, job } = ref;
   job.progress = {
     step: String(msg.step || ""),
     state: String(msg.state || ""),
@@ -427,9 +428,9 @@ const handled = (v: Q27Outcome | undefined): boolean => v !== undefined && v !==
 
 /** NICS result page reported an NTN and/or status. Decide what to write to the 4473. */
 async function onNicsResult(msg: NicsResultMsg, sender: Sender): Promise<NicsResultReply> {
-  const held = await jobForNicsMessage(msg, sender);
-  if (isFailure(held)) return held;
-  const { jobs, job } = held;
+  const ref = await jobForNicsMessage(msg, sender);
+  if (isFailure(ref)) return ref;
+  const { jobs, job } = ref;
 
   // Sanity check: the result page must name the buyer, and the names must match.
   const b = job.buyer;
@@ -493,7 +494,7 @@ async function onNicsResult(msg: NicsResultMsg, sender: Sender): Promise<NicsRes
   await afterDelivery(results, result, d);
   if (d.state === "held") return { ok: true, decision: "final", wrote: false, done: true, held: true, reopened: d.reopened };
   if (d.state === "asking") return { ok: true, decision: "final", wrote: true, done: true, formTabId: d.tabId };
-  return { ok: true, decision: "final", wrote: true, done: handled(d.results.q27c), results: d.results, formTabId: d.tabId };
+  return { ok: true, decision: "final", wrote: true, done: d.taken, results: d.results, formTabId: d.tabId };
 }
 
 /**
@@ -514,7 +515,7 @@ async function onStatusRow(msg: NicsStatusRowMsg, sender: Sender): Promise<NicsS
 
   const results = await loadResults();
   let result = results.find((r) => r.ntn.toUpperCase() === ntn.toUpperCase());
-  if (result && result.response === response && result.askingTabId !== undefined && (await tabExists(result.askingTabId))) {
+  if (result && result.response === response && result.askingTabId !== undefined && (await stillAsking(result))) {
     return { ok: true, state: "asking", response, formTabId: result.askingTabId };
   }
 
@@ -523,7 +524,8 @@ async function onStatusRow(msg: NicsStatusRowMsg, sender: Sender): Promise<NicsS
   const job = jobs.find((j) => (j.ntn || "").toUpperCase() === ntn.toUpperCase());
 
   if (!result || result.response !== response) {
-    const date = NicsStatus.nicsDate(msg.created) || job?.date;
+    // The date already sent to the 4473 for this check, else the day NICS says it was created.
+    const date = job?.date || NicsStatus.nicsDate(msg.created);
     const formUrl = job?.formUrl ?? result?.formUrl;
     const fresh: HeldResult = {
       id: crypto.randomUUID(),
@@ -602,6 +604,16 @@ async function tabExists(tabId: number): Promise<boolean> {
   }
 }
 
+/** Is the 4473 tab that put a question about this result to the user still showing a 4473? */
+async function stillAsking(result: HeldResult): Promise<boolean> {
+  if (result.askingTabId === undefined) return false;
+  try {
+    return isFormUrl((await chrome.tabs.get(result.askingTabId)).url);
+  } catch {
+    return false; // closed
+  }
+}
+
 /**
  * Open a closed 4473 again in a background tab, once: if the tab opened for it is still there
  * (FastBound wants a sign-in, say), opening more won't help. When the page has loaded it asks
@@ -650,7 +662,8 @@ async function writeJobValues(
 }
 
 type Delivery =
-  | { state: "sent"; tabId: number; results: Q27Results }
+  /** `taken`: the response is on the 4473 (or the user is choosing there); false if its field could not be filled. */
+  | { state: "sent"; tabId: number; results: Q27Results; taken: boolean }
   | { state: "asking"; tabId: number }
   | { state: "held"; reopened: boolean };
 
@@ -683,14 +696,18 @@ async function deliver(result: HeldResult, onlyTabId?: number): Promise<Delivery
       result.askingTabId = tabId;
       return { state: "asking", tabId };
     }
-    return { state: "sent", tabId, results: res.results || {} };
+    const results = res.results || {};
+    return { state: "sent", tabId, results, taken: handled(results.q27d ?? results.q27c) };
   }
   return { state: "held", reopened: onlyTabId === undefined && (await reopenForm(result)) };
 }
 
-/** Store the results after a delivery attempt: a result a 4473 took is done. */
+/**
+ * Store the results after a delivery attempt. A result a 4473 took is done; one whose response
+ * could not be filled in stays held, like one that was not delivered at all.
+ */
 async function afterDelivery(results: HeldResult[], result: HeldResult, d: Delivery): Promise<void> {
-  if (d.state !== "sent") return saveResults(results);
+  if (d.state !== "sent" || !d.taken) return saveResults(results);
   await markDelivered(result);
   await saveResults(results.filter((r) => r !== result));
 }
@@ -724,8 +741,13 @@ async function onFormReady(msg: FormReadyMsg, sender: Sender): Promise<Reply> {
   let left = results;
   for (const result of results) {
     if (result.formUrl && result.formUrl.toLowerCase() !== here) continue;
+    // This page loading anew took its own question away. Another 4473 still asking about the
+    // result keeps it: the same question is not put in two places.
+    if (result.askingTabId === tab.id) delete result.askingTabId;
+    else if (await stillAsking(result)) continue;
+    else delete result.askingTabId;
     const d = await deliver(result, tab.id);
-    if (d.state !== "sent") continue;
+    if (d.state !== "sent" || !d.taken) continue;
     await markDelivered(result);
     left = left.filter((r) => r !== result);
   }

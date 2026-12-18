@@ -135,19 +135,21 @@ A final response is never lost because its 4473 wasn't there to take it.
 - Created in two places: the result page reporting a final status (the Job is removed and its
   form URL carried over), and a Check NTN Status row with a final response (see that section).
 - **Delivery** (`deliver` in the SW): send it to the tab showing its 4473. If the 4473 takes
-  it, the result is done and removed. If the 4473 is asking the user something first, it stays
+  it, the result is done and removed; if the response's own field could not be filled (Q27.c or
+  Q27.d reported `missing`), it stays held and is tried again when the page next loads. If the 4473 is asking the user something first, it stays
   until the answer comes back (`RESULT_SETTLED`; only the asking tab's answer counts). If no
   tab can take it, it stays held.
 - **Every 4473 page reports when it loads** (`FORM_READY` with its own URL). The SW then
   writes that form's Job values (Q27.a/b) and offers it each held result that is addressed to
-  it or to no form at all; the 4473 decides whether an unaddressed one is its own (see
+  it or to no form at all (unless another 4473 tab is asking the user about that result); the 4473 decides whether an unaddressed one is its own (see
   "4473 page").
 - Kept until written, discarded in the popup, or the browser closes. No expiry: the user may
   come back to the 4473 hours later. At most `MAX_RESULTS` (20); the oldest goes first.
 - A response already put on a 4473 is remembered for the session (NTN + response, nothing
   else) so the same row seen again on Check NTN Status isn't offered twice.
 - The popup lists them ("Result waiting") with **Open the 4473** (when it is known) and
-  **Discard**; the badge counts them with the Jobs.
+  **Discard** (two clicks: NICS shows a retrieved response only once); the badge counts them
+  with the Jobs.
 
 ## Data handling (memory only)
 
@@ -247,6 +249,8 @@ FastBound sends `NMN` as the middle-name text.
     instead of asking twice.
 - **Where the response goes** (`placeQ27`). From the result page it is the initial response:
   Q27.c. From Check NTN Status (`place: "ask"`) nothing is assumed:
+  - what Q27 holds only counts if it is about this check: with a different NTN in Q27.b (a
+    re-run) the question below is asked, and each differing value gets its Replace prompt;
   - Q27.a, b and c all filled and c is Delayed → Q27.d, with the retrieval date;
   - all filled and c already is this response → nothing to place;
   - anything blank → ask "Is this the initial response, or a response received after a status
@@ -479,8 +483,9 @@ disabled, and goes back to **New** when its response is ready. So the row's stat
 retrieval never tells an initial response from one after a delay, which is why the 4473 asks
 (see "Where the response goes").
 
-- **Detected** by a row button `[data-node-id=ECheckRetrieveInfoButton]`, before the result
-  page (the list contains the result page's markers too).
+- **Detected** by a row button `[data-node-id=ECheckRetrieveInfoButton]`, or by a table row
+  with NTN and Status cells (in case a retrieved row loses its button), before the result page
+  (the list contains the result page's markers too).
 - **Rows:** cells `td[data-attribute-name='NTN' | 'Subject name' | 'Create date' | 'Status']`
   (also `'Brady Transfer Date'`, `'Expiration Date'`, unused); status as on the result page.
 - **The user clicks Status retrieval**; we only observe. Researching and Delayed can't be
