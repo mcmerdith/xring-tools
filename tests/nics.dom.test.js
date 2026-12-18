@@ -10,6 +10,8 @@ import path from "node:path";
 import { JSDOM } from "jsdom";
 
 import * as Buyer from "../src/shared/buyer.ts";
+import * as CountryCodes from "../src/shared/country-codes.ts";
+import { TEST_BUYERS } from "../src/shared/test-buyers.ts";
 
 const ROOT = path.join(import.meta.dirname, "..");
 const SCRIPT = path.join(ROOT, "build", "content", "nics.js");
@@ -748,4 +750,160 @@ test("Check NTN Status: what became of the result is shown, with a way to the 44
   setRowStatus(window, "Denied");
   await new Promise((r) => setTimeout(r, 600));
   assert.equal(bannerText(window), "");
+});
+
+// ---------------------------------------------------------------------------
+// Every test buyer through every step
+// ---------------------------------------------------------------------------
+//
+// The made-up buyers Dev Mode offers, read from their payloads and filled into each NICS step.
+// What ends up in the page is checked against the buyer record field by field.
+
+/** jsdom has no layout: let fields that are not inside a hidden block count as visible. */
+const showFields = (w) => Object.defineProperty(w.HTMLElement.prototype, "offsetWidth", { configurable: true, get: () => 100 });
+/** Stand in for Pega: choosing an MNU type enables that row's number field. */
+const enableNumbers = (w) =>
+  w.document.addEventListener("change", (e) => {
+    const m = /\$pMiscNo\$l(\d+)\$pMNU_TYPE_CODE$/.exec(e.target.name || "");
+    const num = m && w.document.querySelector(`input[type=text][name$='$pMiscNo$l${m[1]}$pMNU']`);
+    if (num) num.disabled = false;
+  });
+
+/**
+ * Stand in for Pega's middle-name rules: ticking IO shows the Initial Only field holding the
+ * initial already typed; ticking NMN writes "NMN" into Middle Name and locks it.
+ */
+const middleNameRules = (w) =>
+  w.document.addEventListener("click", (e) => {
+    const box = e.target;
+    if (box.type !== "checkbox" || !box.checked) return;
+    const named = (suffix) => [...w.document.querySelectorAll("input[type=text]")].find((i) => i.name.endsWith(suffix));
+    const middle = named("$pMIDDLE_NAME");
+    if (/\$pIOChecked$/.test(box.name)) {
+      const initial = named("$pInitialOnlyMiddleName");
+      initial.closest("[style]")?.removeAttribute("style");
+      initial.value = middle.value.slice(0, 1);
+    } else if (/\$pNMNChecked$/.test(box.name)) {
+      middle.value = "NMN";
+      middle.disabled = true;
+    }
+  });
+
+const placeCodeOf = (v) => (/^[A-Z]{2}$/.test(v) ? v : CountryCodes.codeFor(v));
+
+function checkMiddle(doc, b, sel) {
+  const { mode, value } = b.middle;
+  if (mode === "missing") return;
+  assert.equal(val(doc, sel.io), mode === "io", "IO box");
+  assert.equal(val(doc, sel.nmn), mode === "nmn", "NMN box");
+  assert.equal(val(doc, sel.middle), value, "middle name");
+  if (mode === "io") assert.equal(val(doc, sel.initial), value, "initial only");
+}
+
+const CHECK = {
+  subject(doc, b, banner) {
+    assert.equal(val(doc, "input[type=radio][name$='$pFFLVerification'][value='Yes']"), true);
+    assert.equal(val(doc, "input[type=text][name$='$pSubject$pLAST_NAME']"), b.lastName);
+    assert.equal(val(doc, "input[type=text][name$='$pSubject$pFIRST_NAME']"), b.firstName);
+    checkMiddle(doc, b, {
+      middle: "input[type=text][name$='$pSubject$pMIDDLE_NAME']",
+      io: "input[type=checkbox][name$='$pSearchRequest$pIOChecked']",
+      nmn: "input[type=checkbox][name$='$pSearchRequest$pNMNChecked']",
+      initial: "input[type=text][name$='$pSearchRequest$pInitialOnlyMiddleName']",
+    });
+    assert.equal(val(doc, "select[name$='pCADENCE_CODE']"), b.suffix);
+    assert.equal(val(doc, "input[type=text][name$='STATE_CODE']"), b.stateOfResidence);
+    const pob = placeCodeOf(b.placeOfBirth);
+    if (pob) assert.equal(val(doc, "input[type=text][name$='POB_CODE']"), pob);
+    else assert.match(banner, /Place of birth/);
+    assert.equal(val(doc, "input[type=text][name$='pHeightString']"), b.height);
+    assert.equal(val(doc, "input[type=text][name$='pWeightString']"), b.weight);
+    assert.equal(val(doc, "select[name$='GENDER_CODE']"), b.sex);
+    assert.equal(val(doc, "input[type=text][name$='DOB']"), Buyer.formatDobForNics(b.dob));
+    assert.equal(val(doc, "input[type=text][name$='$pSSN']"), b.ssn);
+    assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), b.upin);
+  },
+  race(doc, b, banner) {
+    for (const answer of ["true", "false"]) {
+      assert.equal(val(doc, `input[type=radio][name$='isHispanicOrLatino'][value='${answer}']`), String(b.hispanic) === answer, `Hispanic ${answer}`);
+    }
+    for (const n of [1, 2, 4, 5, 6, 7]) {
+      assert.equal(val(doc, `input[type=checkbox][name$='$pRace$l${n}$pisChecked']`), b.races.includes(n), `race ${n}`);
+    }
+    assert.equal(val(doc, "select[name$='CITIZEN_STATUS_CODE']"), b.citizenship);
+    if (b.citizenship !== "F") return;
+    const country = placeCodeOf(b.citizenshipCountry);
+    if (country) assert.equal(val(doc, "input[type=text][name$='$pCITIZEN_COUNTRY_CODE']"), country);
+    else assert.match(banner, /Country of citizenship/);
+    if (b.visaException) assert.equal(val(doc, "select[name$='EXC_CODE']"), b.visaException);
+  },
+  addinfo(doc, b) {
+    const rows = b.citizenship === "F" ? [b.arn, b.id] : [b.id];
+    rows.forEach((mnu, i) => {
+      if (!mnu || !mnu.type || !mnu.number) return;
+      assert.equal(val(doc, `select[name$='$pMiscNo$l${i + 1}$pMNU_TYPE_CODE']`), mnu.type, `row ${i + 1} type`);
+      assert.equal(val(doc, `input[type=text][name$='$pMiscNo$l${i + 1}$pMNU']`), mnu.number, `row ${i + 1} number`);
+    });
+    for (let n = 1; n <= 16; n++) {
+      assert.equal(val(doc, `input[type=checkbox][name$='$pTransPurpose$l${n}$pisChecked']`), b.purposes.includes(n), `purpose ${n}`);
+    }
+  },
+  verify(doc, b) {
+    assert.equal(val(doc, "input[type=text][name='$PpyWorkPage$pLAST_NAME']"), b.lastName);
+    assert.equal(val(doc, "input[type=text][name='$PpyWorkPage$pFIRST_NAME']"), b.firstName);
+    checkMiddle(doc, b, {
+      middle: "input[type=text][name='$PpyWorkPage$pMIDDLE_NAME']",
+      io: "input[type=checkbox][name='$PpyWorkPage$pIOChecked']",
+      nmn: "input[type=checkbox][name='$PpyWorkPage$pNMNChecked']",
+      initial: "input[type=text][name='$PpyWorkPage$pInitialOnlyMiddleName']",
+    });
+    assert.equal(val(doc, "select[name='$PpyWorkPage$pCADENCE_CODE']"), b.suffix);
+  },
+};
+
+const STEP_PAGES = [
+  ["subject", "Subject Data", () => "subject"],
+  ["race", "Race and Ethnicity", (b) => (b.citizenship === "F" ? "race" : "race-citizen")],
+  ["addinfo", "Additional Info", (b) => (b.citizenship === "F" ? "additional" : "additional-citizen")],
+  ["verify", "Verify", () => "verify"],
+];
+
+/** What the "gaps" buyer must leave to the user, per step. */
+const GAPS = {
+  subject: [/Middle (name|initial)/i, /Place of birth/],
+  race: [/Race: enter manually/, /Ethnicity: enter manually/, /Country of citizenship/],
+  addinfo: [/Alien\/admission # \(Q20\): enter manually/, /ID \(Q26\.a\): enter manually/, /Transaction purpose: enter manually/],
+  verify: [/Middle (name|initial)/i],
+};
+
+for (const t of TEST_BUYERS) {
+  for (const [step, title, pageFor] of STEP_PAGES) {
+    test(`test buyer "${t.id}" fills ${title}`, async () => {
+      const { buyer, warnings } = Buyer.normalize(t.payload, t.scraped);
+      const { window, doc } = load(fixture(pageFor(buyer)), {
+        job: { id: "j1", buyer, warnings, submitted: false },
+        setup: (w) => {
+          showFields(w);
+          enableNumbers(w);
+          middleNameRules(w);
+        },
+      });
+      const banner = await waitForFill(window, title);
+      CHECK[step](doc, buyer, banner);
+      if (t.id === "gaps") {
+        for (const expected of GAPS[step]) assert.match(banner, expected);
+      } else {
+        assert.doesNotMatch(banner, /enter manually|check this field/, "nothing left for the user");
+      }
+    });
+  }
+}
+
+test("Dev Mode: a test buyer's UPIN is not filled, and the banner says so", async () => {
+  const t = TEST_BUYERS.find((x) => x.id === "initial");
+  const { buyer, warnings } = Buyer.normalize(t.payload, t.scraped);
+  const { window, doc } = load(fixture("subject"), { job: { id: "j1", buyer, warnings, submitted: false }, settings: { devMode: true } });
+  const banner = await waitForFill(window, "Subject Data");
+  assert.equal(val(doc, "input[type=text][name$='$pUPIN']"), "");
+  assert.match(banner, /UPIN: not filled \(Dev Mode\)/);
 });

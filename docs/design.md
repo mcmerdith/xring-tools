@@ -49,9 +49,10 @@ Non-goals: auto-saving the 4473, clicking Finish on NICS, POC states (later).
 | File | Covers | How |
 |---|---|---|
 | `buyer`, `nics-status`, `settings`, `country-codes` | payload → buyer record, status → Q27 decision, flags, FBI codes | import the `.ts` modules directly |
+| `test-buyers` | each Dev Mode test buyer reads as it claims to, and together they cover every payload feature | import the `.ts` modules directly |
 | `service-worker` | Jobs: who may ask for what, binding, restart/reject, cap, expiry, write-back, finding the 4473; held results and their delivery | built bundle in a `vm` context with a fake `chrome` |
-| `nics.dom` | page detection, filling each step, auto-continue, chooser, result reporting, Check NTN Status rows, banner buttons | built bundle in jsdom against the stand-in NICS pages |
-| `fastbound.dom` | handshake, payload hand-off, restart prompt, Q27 write-back, the merged Replace/Keep question, Q27.c or Q27.d placement, matching a held result to the form | built bundle in jsdom against the stand-in 4473 |
+| `nics.dom` | page detection, filling each step, every test buyer through every step (checked field by field), auto-continue, chooser, result reporting, Check NTN Status rows, banner buttons | built bundle in jsdom against the stand-in NICS pages |
+| `fastbound.dom` | handshake, payload hand-off, the Dev Mode test-buyer chooser, restart prompt, Q27 write-back, the merged Replace/Keep question, Q27.c or Q27.d placement, matching a held result to the form | built bundle in jsdom against the stand-in 4473 |
 | `nics-sametab` | `window.open` wrapper | built bundle in jsdom |
 | `popup.dom` | popup job list, buttons, cancel, settings; options page | built pages in jsdom |
 | `ui.dom` | banner, modal questions, Dev Mode strip, title pinning | imports `ui.ts` against a jsdom document |
@@ -561,11 +562,25 @@ settings are on a separate options page (below).
 - **Options page** (`src/options/`, `options_ui` opened in a tab): flags with `page: "options"`,
   deliberately kept out of the popup. Reach it by right-clicking the toolbar icon → Options, or
   from chrome://extensions → Details.
-  - `devMode` (default off): for testing with made-up 4473s. Turning it on asks for confirmation.
+  - `devMode` (default off): for testing the autofill without a real buyer. Turning it on asks
+    for confirmation.
     - While on, a red "DEV MODE" strip shows on every FastBound 4473 and NICS page
       (`UI.devModeStrip`), plus a warning in the popup and on the options page.
-    - Current effect: the UPIN is not filled (NICS checks UPINs against its database), and the
-      Subject Data banner notes this.
+    - **"NICS Web" never sends the 4473's data.** The payload is validated and normalized as
+      usual (so a format problem still shows its error), then dropped. A modal says how the
+      read went (the warnings, which hold field names only) and offers the **test buyers**;
+      the one chosen becomes the Job.
+    - **Test buyers** (`src/shared/test-buyers.ts`): made-up people, each a payload in
+      FastBound's shape plus a Q20 and Q10, so they take the same path as real data. Between
+      them they cover: full / initial-only / no / blank middle name; suffixes; birthplace as a
+      state, a country, an unknown country, and Georgia the country for a Georgia resident;
+      SSN present, absent and partial; UPIN; each ethnicity answer; one, several, all and no
+      races; citizen and non-citizen with A-number or I-94; each visa exception; ID numbers
+      with punctuation; one, several and no purposes. The "gaps" buyer is everything that has
+      to be left to the user at once.
+    - The UPIN is not filled (NICS checks UPINs against its database), and the Subject Data
+      banner notes this.
+    - Never submit a test buyer: stop at Verify.
     - Add future test-only behavior behind this same flag.
 
 ## Manifest

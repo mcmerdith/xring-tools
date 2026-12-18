@@ -12,6 +12,7 @@ import * as Buyer from "../shared/buyer.ts";
 import * as NicsStatus from "../shared/nics-status.ts";
 import * as Settings from "../shared/settings.ts";
 import * as UI from "../shared/ui.ts";
+import { TEST_BUYERS } from "../shared/test-buyers.ts";
 import * as Input from "../shared/input.ts";
 import { send, errorText } from "../shared/messaging.ts";
 import type {
@@ -154,9 +155,42 @@ async function onWindowMessage(event: MessageEvent): Promise<void> {
     return;
   }
   const { buyer, warnings } = normalized;
+  if ((await Settings.load()).devMode) {
+    // Dev Mode never sends the 4473's own data anywhere: reading it was the test.
+    offerTestBuyers(warnings);
+    return;
+  }
   const name = Buyer.displayName(buyer);
   if (!buyerNameOnPage() && name) UI.pinTitle(`${name} - 4473`);
   await startJob(buyer, warnings, false);
+}
+
+const TEST_BUYER_ID = "dev-test-buyer";
+
+/**
+ * Dev Mode: the 4473's data has been read (and is dropped here). Say how reading it went, and
+ * start the check with one of the made-up buyers instead.
+ */
+function offerTestBuyers(parsed: Warning[]): void {
+  UI.ask({
+    id: TEST_BUYER_ID,
+    title: "Dev Mode: this 4473's data was read and discarded.",
+    lines: [
+      parsed.length ? "It was read with these notes:" : "It was read without any problems.",
+      ...parsed.map((w) => `• ${w.text}`),
+      "Choose a test buyer to fill into NICS instead. Never submit a test buyer.",
+    ],
+    actions: [
+      ...TEST_BUYERS.map((t) => ({
+        label: t.label,
+        onClick: () => {
+          const { buyer, warnings } = Buyer.normalize(t.payload, t.scraped);
+          void startJob(buyer, warnings, false);
+        },
+      })),
+      { label: "Cancel" },
+    ],
+  });
 }
 
 const RESTART_ID = "restart-check";

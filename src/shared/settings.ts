@@ -43,12 +43,13 @@ export const FLAGS: readonly Flag[] = Object.freeze([
     default: true,
   },
   {
-    // For testing with made-up 4473s. Currently: don't fill UPIN (NICS checks UPINs against
-    // its database). Add other test-only behavior here; every page shows a warning while on.
+    // For testing. The 4473's own data is read (to check that it parses) and discarded; a
+    // made-up buyer from shared/test-buyers.ts is filled into NICS instead. The UPIN is not
+    // filled (NICS checks UPINs against its database). Every page shows a warning while on.
     key: "devMode",
     page: "options",
     label: "Dev Mode",
-    help: "For testing with made-up 4473s only. Skips the UPIN (NICS checks UPINs against its database). Never use it for real background checks.",
+    help: "For testing only. \"NICS Web\" reads the 4473's data, discards it, and offers made-up test buyers to fill into NICS instead. Skips the UPIN (NICS checks UPINs against its database). Never use it for real background checks.",
     default: false,
   },
 ]);

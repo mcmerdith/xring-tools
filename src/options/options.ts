@@ -10,7 +10,7 @@ const $ = (id: string): HTMLElement => document.getElementById(id)!;
 /** Extra confirmation before turning a flag ON. */
 const CONFIRM_ON: FlagList.RenderOptions["confirmOn"] = {
   devMode:
-    "Turn on Dev Mode?\n\nDev Mode is for testing with made-up 4473s. It alters what is filled in NICS. " +
+    "Turn on Dev Mode?\n\nDev Mode is for testing. NICS is filled with made-up test buyers, not with the 4473's data. " +
     "Never use it for real background checks.",
 };
 

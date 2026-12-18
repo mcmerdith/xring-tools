@@ -6,13 +6,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 
+import { TEST_BUYERS } from "../src/shared/test-buyers.ts";
+
 const ROOT = path.join(import.meta.dirname, "..");
 const SCRIPT = path.join(ROOT, "build", "content", "fastbound.js");
 const CAPTURE = path.join(import.meta.dirname, "fixtures", "form-4473.html");
 const PAYLOAD = path.join(import.meta.dirname, "fixtures", "buyer-payload.json");
 const FORM_URL = "https://cloud.fastbound.com/100200/Form4473s/R4/Edit/00000000-0000-4000-8000-000000000001";
 
-function load() {
+/** @param {{settings?: object}} opts */
+function load({ settings = {} } = {}) {
   const html = fs.readFileSync(CAPTURE, "utf8");
   const dom = new JSDOM(html, { url: FORM_URL, runScripts: "outside-only", pretendToBeVisual: true });
   const { window } = dom;
@@ -39,6 +42,10 @@ function load() {
         return sw.reply(m);
       },
       onMessage: { addListener: (fn) => (listener = fn) },
+    },
+    storage: {
+      local: { get: async () => ({ settings: plain(settings) }), set: async () => {} },
+      onChanged: { addListener() {} },
     },
   };
   // Capture the handshake post.
@@ -517,4 +524,51 @@ test("a result with no known 4473 is taken by NTN, offered by name, and refused 
     assert.match(conflicts, /Q27\.b contains "OLD111OLD"\. NICS value: "ABC123XYZ"/);
     assert.match(conflicts, /Q27\.c contains "Delayed"\. NICS value: "Proceed"/);
   }
+});
+
+test("Dev Mode: the 4473's data is read and discarded, and a made-up buyer is sent instead", async () => {
+  const { window, sent } = load({ settings: { devMode: true } });
+  postBuyerData(window, JSON.parse(fs.readFileSync(PAYLOAD, "utf8")));
+  await tick();
+  assert.equal(sent.length, 0, "nothing from the 4473 leaves the page");
+
+  const [q] = modalQuestions(window);
+  assert.match(q.textContent, /Dev Mode: this 4473's data was read and discarded/);
+  assert.match(q.textContent, /read without any problems/);
+  const labels = [...q.querySelectorAll("button")].map((b) => b.textContent);
+  assert.deepEqual(labels, [...TEST_BUYERS.map((t) => t.label), "Cancel"]);
+
+  click(q, "Non-citizen, A-number");
+  await tick();
+  assert.equal(sent.length, 1);
+  const m = plain(sent[0]);
+  assert.equal(m.type, "xrt/job/start");
+  assert.equal(m.formUrl, FORM_URL);
+  assert.deepEqual([m.buyer.lastName, m.buyer.firstName], ["Specimen", "Lucia"]);
+  assert.deepEqual(m.buyer.arn, { type: "AR", number: "A012345678", sanitized: true });
+  assert.equal(m.buyer.residence.street, "100 Example Way", "the test buyer's own address, not the 4473's");
+  assert.doesNotMatch(JSON.stringify(m), /Tester|not real street/, "nothing of the 4473's buyer");
+});
+
+test("Dev Mode: what reading the 4473's data turned up is shown, and Cancel sends nothing", async () => {
+  const { window, sent } = load({ settings: { devMode: true } });
+  const payload = JSON.parse(fs.readFileSync(PAYLOAD, "utf8"));
+  for (const page of payload.pages) page.fields = page.fields.filter((f) => !/MIDDLE_NAME|IOChecked/.test(f.id));
+  postBuyerData(window, payload);
+  await tick();
+  const [q] = modalQuestions(window);
+  assert.match(q.textContent, /read with these notes:.*Middle name is blank/);
+  click(q, "Cancel");
+  await tick();
+  assert.equal(sent.length, 0);
+  assert.equal(modalQuestions(window).length, 0);
+});
+
+test("Dev Mode: data that can't be read is still reported as an error", async () => {
+  const { window, sent } = load({ settings: { devMode: true } });
+  postBuyerData(window, { type: "FastBound", version: 99, pages: [{}] });
+  await tick();
+  assert.match(bannerText(window), /unexpected format/);
+  assert.equal(modalQuestions(window).length, 0);
+  assert.equal(sent.length, 0);
 });
